@@ -51,7 +51,7 @@ const COPY = {
   sending: "Sending…",
   checking: "Checking…",
   staffSession: "You're signed in as staff on this site. Sign out of the admin, or use another browser, to buy tickets.",
-  somethingWrong: "Something went wrong. Please try again.",
+  somethingWrong: "Something went wrong. Try again.",
   continueWithGoogle: "Continue with Google",
   openingGoogle: "Opening Google…",
   or: "or",
@@ -63,24 +63,24 @@ const COPY = {
 
 const NOTICES: Record<Notice, { text: string; tone: "error" | "info" }> = {
   invalidEmail: { tone: "error", text: "Enter a valid email address." },
-  tooManyCodes: { tone: "error", text: "Too many codes requested. Please try again later." },
-  sendFailed: { tone: "error", text: "We couldn't send the code. Please try again." },
+  tooManyCodes: { tone: "error", text: "Too many codes requested. Try again later." },
+  sendFailed: { tone: "error", text: "We couldn't send the code. Try again." },
   codeResent: { tone: "info", text: "We sent a new code." },
   invalidCode: { tone: "error", text: "Enter the 6-digit code." },
   wrongCode: { tone: "error", text: "That code is wrong or has expired." },
-  tooManyTries: { tone: "error", text: "Too many tries. Please wait and try again." },
+  tooManyTries: { tone: "error", text: "Too many tries. Wait a moment, then try again." },
   staff: {
     tone: "error",
     text: "This address belongs to a staff account. Use a different email to buy tickets.",
   },
   deletion: { tone: "error", text: "This account is being deleted, so it can't be used to sign in." },
-  expired: { tone: "error", text: "Your sign-in expired. Please sign in again." },
+  expired: { tone: "error", text: "Your sign-in expired. Sign in again." },
   accountReady: { tone: "info", text: "Your account is ready. Sign in once more to continue." },
   googleFailed: {
     tone: "error",
-    text: "We couldn't sign you in with Google. Please try again, or use an email code.",
+    text: "We couldn't sign you in with Google. Try again, or use an email code.",
   },
-  generic: { tone: "error", text: "We couldn't sign you in. Please try again." },
+  generic: { tone: "error", text: "We couldn't sign you in. Try again." },
 };
 
 // ─── Presentational view (static-rendered in tests) ─────────────────────────
@@ -100,6 +100,8 @@ export interface AccountViewProps {
   inAppBrowser: boolean;
   /** Copy link just succeeded. */
   linkCopied: boolean;
+  /** The "Your account" page heading; off in the pop-up, where the step's own title shows. Default true. */
+  showPageHeading?: boolean;
 }
 
 const inputClass =
@@ -365,12 +367,14 @@ function Body(props: AccountViewProps) {
   }
 }
 
-export function AccountView(props: AccountViewProps) {
+export function AccountView({ showPageHeading = true, ...props }: AccountViewProps) {
   return (
     <div className="mx-auto max-w-md">
-      <div className="mb-8 text-center">
-        <h1 className="text-2xl font-bold text-gray-900">{COPY.heading}</h1>
-      </div>
+      {showPageHeading && (
+        <div className="mb-8 text-center">
+          <h1 className="text-2xl font-bold text-gray-900">{COPY.heading}</h1>
+        </div>
+      )}
       {/* Keyed by step so each form mounts fresh: the email field picks up its
           default again, and a typed code never survives a step change. */}
       <Body key={props.state.step} {...props} />
@@ -626,6 +630,7 @@ export default function AccountSignIn({ mode = "page", next, onSignedIn, onState
       onCopyLink={() => void copyLink()}
       inAppBrowser={inAppBrowser}
       linkCopied={linkCopied}
+      showPageHeading={mode !== "dialog"}
     />
   );
 }

@@ -75,6 +75,27 @@ describe("AccountView", () => {
     }
   });
 
+  it("the pop-up hides the page heading; the email step is still titled Log in", () => {
+    const email: AccountState = { step: "email", email: "", busy: false, notice: null };
+    const popup = renderToStaticMarkup(
+      <AccountView state={email} inAppBrowser={false} linkCopied={false} showPageHeading={false} {...handlers} />,
+    );
+    expect(popup).not.toContain("Your account");
+    expect(popup).not.toContain("<h1");
+    expect(popup).toMatch(/<h2[^>]*>Log in<\/h2>/);
+    expect(render(email)).toContain("Your account");
+  });
+
+  it("AccountSignIn hides the page heading in dialog mode (source)", () => {
+    const src = readFileSync(path.resolve(process.cwd(), "src/app/(public)/account/AccountSignIn.tsx"), "utf8");
+    expect(src).toContain('showPageHeading={mode !== "dialog"}');
+  });
+
+  it("no message says please", () => {
+    const src = readFileSync(path.resolve(process.cwd(), "src/app/(public)/account/AccountSignIn.tsx"), "utf8");
+    expect(src).not.toMatch(/please/i);
+  });
+
   it("every step is English only", () => {
     for (const state of [
       { step: "loading" },
