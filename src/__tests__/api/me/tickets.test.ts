@@ -161,7 +161,31 @@ describe("GET /api/me/tickets", () => {
         canShare: true,
         canGiveBack: false,
         shareClosesAt: shareCutoffAt("2026-12-20"),
+        orderRef: "",
+        eventImageUrl: null,
       },
+    ]);
+  });
+
+  it("carries the order reference and the event image", async () => {
+    ticketsResult = {
+      data: [
+        row("t1", {
+          enrollments: { buyer_id: BUYER, status: "confirmed", enrollment_ref: "LM-1129-68HJ52" },
+          intakes: { name: "Sky Festival", ticket_protection: true, hero_image_url: "https://x/img.jpg" },
+        }),
+        row("t2", {
+          seat_no: 2,
+          enrollments: { buyer_id: BUYER, status: "confirmed", enrollment_ref: "LM-1129-68HJ52" },
+          intakes: { name: "Sky Festival", ticket_protection: true, hero_image_url: null },
+        }),
+      ],
+      error: null,
+    };
+    const body = await ok();
+    expect(body.tickets.map((t) => [t.orderRef, t.eventImageUrl])).toEqual([
+      ["LM-1129-68HJ52", "https://x/img.jpg"],
+      ["LM-1129-68HJ52", null],
     ]);
   });
 
