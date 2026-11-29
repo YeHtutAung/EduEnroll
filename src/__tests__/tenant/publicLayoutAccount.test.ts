@@ -22,4 +22,8 @@ describe("(public) layout account wiring", () => {
   it("renders the control only when showAccount", () => {
     expect(src).toContain("{showAccount && <TenantAccountMenu />}");
   });
+
+  it("lifts the header above BrandHeader (z-40) but below the dialog (z-50)", () => {
+    expect(src).toMatch(/<header className="[^"]*relative z-\[45\]/);
+  });
 });

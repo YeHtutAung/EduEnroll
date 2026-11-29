@@ -85,7 +85,7 @@ export default async function PublicLayout({ children }: { children: React.React
       <WalkInNotice tenantSlug={slug || null} />
       <AccountDialogProvider>
         {/* ─── Header ──────────────────────────────────────────────── */}
-        <header className="border-b border-gray-200 bg-white">
+        <header className="relative z-[45] border-b border-gray-200 bg-white">
           <div className="mx-auto flex max-w-4xl items-center justify-between px-4 py-4 sm:px-6">
             {/* Plain <a>: a full page load, so GTM never carries across documents. */}
             <a href="/" className="flex items-center gap-3">

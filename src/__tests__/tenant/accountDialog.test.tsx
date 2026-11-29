@@ -37,4 +37,15 @@ describe("AccountDialogProvider", () => {
     expect(provider).not.toContain("<AccountSignIn");
     expect(src.slice(src.indexOf("function AccountDialog("))).toContain("<AccountSignIn");
   });
+
+  it("review fixes: lazy sign-in, scroll lock, drag-safe backdrop, focus trap, stable onClose (source)", () => {
+    const src = readFileSync(path.join(process.cwd(), "src/components/tenant/AccountDialog.tsx"), "utf8");
+    expect(src).toContain('from "next/dynamic"');
+    expect(src).not.toMatch(/import AccountSignIn from/);
+    expect(src).toContain("ssr: false");
+    expect(src).toContain('document.body.style.overflow = "hidden"');
+    expect(src).toContain("downOnBackdrop");
+    expect(src).toContain('e.key === "Tab"');
+    expect(src).toContain("onCloseRef");
+  });
 });

@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState, type Ref } from "react";
+import { usePathname } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
 import { signOutLocal } from "@/app/(public)/account/signOutLocal";
 import { resolveAccountMenu, type MenuState } from "@/lib/account/accountMenu";
@@ -21,6 +22,8 @@ export function AccountMenuView({
   state,
   open,
   busy,
+  hideLogIn = false,
+  menuRef,
   onLogIn,
   onToggle,
   onLogOut,
@@ -28,6 +31,10 @@ export function AccountMenuView({
   state: MenuState;
   open: boolean;
   busy: boolean;
+  /** Signed out on /account: the page is the sign-in flow, so no Log in. */
+  hideLogIn?: boolean;
+  /** The signed-in container, for the outside-pointerdown check. */
+  menuRef?: Ref<HTMLDivElement>;
   onLogIn: () => void;
   onToggle: () => void;
   onLogOut: () => void;
@@ -35,6 +42,7 @@ export function AccountMenuView({
   if (state.kind === "staff") return null;
   if (state.kind === "loading") return <span data-account-menu="loading" className="inline-block h-9 w-24" aria-hidden="true" />;
   if (state.kind === "signedOut") {
+    if (hideLogIn) return null;
     return (
       <button
         type="button"
@@ -47,7 +55,7 @@ export function AccountMenuView({
     );
   }
   return (
-    <div data-account-menu="signedIn" className="relative flex items-center gap-2">
+    <div ref={menuRef} data-account-menu="signedIn" className="relative flex items-center gap-2">
       {/* A plain link: a full page load, like every buyer-page exit. */}
       <a href="/account/tickets" className="rounded-full bg-gray-900 px-4 py-2 text-sm font-semibold text-white hover:opacity-90">
         {COPY.myTickets.en} / <span className="font-myanmar">{COPY.myTickets.mm}</span>
@@ -85,6 +93,8 @@ export default function TenantAccountMenu() {
   const [state, setState] = useState<MenuState>({ kind: "loading" });
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
+  const pathname = usePathname();
+  const menuRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     let live = true;
@@ -95,6 +105,23 @@ export default function TenantAccountMenu() {
       live = false;
     };
   }, []);
+
+  // While the ▾ menu is open: Escape or a pointerdown outside closes it.
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setOpen(false);
+    };
+    const onPointerDown = (e: PointerEvent) => {
+      if (!(e.target instanceof Node) || !menuRef.current?.contains(e.target)) setOpen(false);
+    };
+    document.addEventListener("keydown", onKey);
+    document.addEventListener("pointerdown", onPointerDown);
+    return () => {
+      document.removeEventListener("keydown", onKey);
+      document.removeEventListener("pointerdown", onPointerDown);
+    };
+  }, [open]);
 
   const logIn = () => {
     if (dialog) dialog.open();
@@ -113,6 +140,8 @@ export default function TenantAccountMenu() {
       state={state}
       open={open}
       busy={busy}
+      hideLogIn={pathname === "/account"}
+      menuRef={menuRef}
       onLogIn={logIn}
       onToggle={() => setOpen((o) => !o)}
       onLogOut={() => void logOut()}

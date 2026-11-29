@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 import { AccountMenuView } from "@/components/tenant/TenantAccountMenu";
@@ -28,6 +30,29 @@ describe("AccountMenuView", () => {
     const open = render({ kind: "signedIn", email: "a@b.co" }, true);
     expect(open).toContain("a@b.co");
     expect(open).toContain("Log out");
+  });
+
+  it("signed out with hideLogIn (on /account) renders nothing", () => {
+    expect(
+      renderToStaticMarkup(
+        <AccountMenuView state={{ kind: "signedOut" }} open={false} busy={false} hideLogIn onLogIn={noop} onToggle={noop} onLogOut={noop} />,
+      ),
+    ).toBe("");
+  });
+
+  it("hideLogIn does not hide My tickets for a buyer", () => {
+    const html = renderToStaticMarkup(
+      <AccountMenuView state={{ kind: "signedIn", email: "a@b.co" }} open={false} busy={false} hideLogIn onLogIn={noop} onToggle={noop} onLogOut={noop} />,
+    );
+    expect(html).toContain("My tickets");
+  });
+
+  it("the menu closes on Escape and outside pointerdown, listening only while open (source)", () => {
+    const src = readFileSync(path.join(process.cwd(), "src/components/tenant/TenantAccountMenu.tsx"), "utf8");
+    expect(src).toContain('addEventListener("pointerdown"');
+    expect(src).toContain('removeEventListener("pointerdown"');
+    expect(src).toContain('"Escape"');
+    expect(src).toContain('usePathname()');
   });
 
   it("a staff session renders nothing", () => {

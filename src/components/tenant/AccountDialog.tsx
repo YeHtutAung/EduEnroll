@@ -1,7 +1,7 @@
 "use client";
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import AccountSignIn from "@/app/(public)/account/AccountSignIn";
+import dynamic from "next/dynamic";
 import type { AccountState } from "@/app/(public)/account/accountFlow";
 import { canDismiss, closeAction, sessionMayExist } from "./accountDialogPolicy";
 
@@ -11,6 +11,15 @@ import { canDismiss, closeAction, sessionMayExist } from "./accountDialogPolicy"
 // a protected event's "Sign in to continue" card open the same dialog. The
 // sign-in flow is mounted on open and unmounted on close, so each open boots
 // fresh. Signed in → the page reloads, and the header and gate re-check.
+
+// Loaded on first open, so the sign-in flow doesn't ship on every public page.
+const AccountSignIn = dynamic(() => import("@/app/(public)/account/AccountSignIn"), {
+  ssr: false,
+  loading: () => <p className="text-center text-sm text-gray-500">Loading…</p>,
+});
+
+const FOCUSABLE =
+  'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
 type AccountDialogApi = { open: () => void };
 const DialogContext = createContext<AccountDialogApi | null>(null);
@@ -36,6 +45,12 @@ function AccountDialog({ onClose }: { onClose: () => void }) {
   const touched = useRef(false);
   const [dismissable, setDismissable] = useState(true);
   const panelRef = useRef<HTMLDivElement>(null);
+  // A text-selection drag from the panel that ends on the backdrop must not close.
+  const downOnBackdrop = useRef(false);
+  // onClose is a new arrow on each provider render; a ref keeps `close` (and
+  // the mount effect below) stable, so focus isn't pulled back to the panel.
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
   // The page the pop-up opened on: Google returns here.
   const [next] = useState(() => `${window.location.pathname}${window.location.search}`);
 
@@ -45,18 +60,46 @@ function AccountDialog({ onClose }: { onClose: () => void }) {
       window.location.reload();
       return;
     }
-    onClose();
-  }, [onClose]);
+    onCloseRef.current();
+  }, []);
 
   useEffect(() => {
     const returnTo = document.activeElement as HTMLElement | null;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
     panelRef.current?.focus();
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") close();
+      if (e.key === "Escape") {
+        close();
+        return;
+      }
+      if (e.key === "Tab") {
+        // Keep Tab inside the panel: wrap at either end.
+        const panel = panelRef.current;
+        if (!panel) return;
+        const items = Array.from(panel.querySelectorAll<HTMLElement>(FOCUSABLE));
+        if (items.length === 0) {
+          e.preventDefault();
+          panel.focus();
+          return;
+        }
+        const first = items[0];
+        const last = items[items.length - 1];
+        const active = document.activeElement;
+        const inside = active instanceof Node && panel.contains(active);
+        if (e.shiftKey && (!inside || active === first || active === panel)) {
+          e.preventDefault();
+          last.focus();
+        } else if (!e.shiftKey && (!inside || active === last)) {
+          e.preventDefault();
+          first.focus();
+        }
+      }
     };
     window.addEventListener("keydown", onKey);
     return () => {
       window.removeEventListener("keydown", onKey);
+      document.body.style.overflow = prevOverflow;
       returnTo?.focus?.();
     };
   }, [close]);
@@ -64,8 +107,13 @@ function AccountDialog({ onClose }: { onClose: () => void }) {
   return (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4"
+      onMouseDown={(e) => {
+        downOnBackdrop.current = e.target === e.currentTarget;
+      }}
       onClick={(e) => {
-        if (e.target === e.currentTarget) close();
+        const fromBackdrop = downOnBackdrop.current;
+        downOnBackdrop.current = false;
+        if (fromBackdrop && e.target === e.currentTarget) close();
       }}
     >
       <div
