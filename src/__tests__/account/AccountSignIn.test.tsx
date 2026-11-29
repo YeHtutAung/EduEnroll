@@ -37,18 +37,59 @@ describe("AccountView", () => {
   it("loading", () => {
     const html = render({ step: "loading" });
     expect(html).toContain("Loading");
-    expect(html).toMatch(MYANMAR);
+    expect(html).not.toMatch(MYANMAR);
     expect(html).not.toContain("<input");
   });
 
-  it("email step: an email field and Send code, in both languages", () => {
+  it("email step: Log in, Google first, or, then an email field and Email me a code, English only", () => {
     const html = render({ step: "email", email: "", busy: false, notice: null });
     expect(html).toMatch(/<input[^>]*type="email"/);
     expect(html).toMatch(/<input[^>]*autoComplete="email"|<input[^>]*autocomplete="email"/i);
-    expect(html).toContain("Send code");
-    expect(html).toContain("ကုဒ် ပို့ရန်");
-    expect(html).toContain("Sign in with your email");
-    expect(html).toMatch(MYANMAR);
+    expect(html).toMatch(/<h2[^>]*>Log in<\/h2>/);
+    expect(html).toContain("See and manage your tickets.");
+    expect(html).toContain('placeholder="name@example.com"');
+    expect(html).toContain("Email me a code");
+    const google = html.indexOf("Continue with Google");
+    const or = html.indexOf("></span>or<span");
+    const send = html.indexOf("Email me a code");
+    expect(google).toBeGreaterThan(-1);
+    expect(or).toBeGreaterThan(google);
+    expect(send).toBeGreaterThan(or);
+    expect(html).not.toContain("Send code");
+    expect(html).not.toContain("Sign in with your email");
+    expect(html).not.toMatch(MYANMAR);
+  });
+
+  it("the page heading is Your account; only the email step is titled Log in", () => {
+    const email = render({ step: "email", email: "", busy: false, notice: null });
+    expect(email).toMatch(/<h1[^>]*>Your account<\/h1>/);
+    expect(email).not.toContain("My account");
+    for (const state of [
+      { step: "code", email: "a@b.co", busy: false, notice: null },
+      { step: "staffSession", canSignOut: true, busy: false },
+      { step: "signedIn", email: "a@b.co", busy: false },
+    ] as AccountState[]) {
+      const html = render(state);
+      expect(html).not.toMatch(/<h[12][^>]*>Log in<\/h[12]>/);
+      expect(html).toContain("Your account");
+    }
+  });
+
+  it("every step is English only", () => {
+    for (const state of [
+      { step: "loading" },
+      { step: "loadFailed" },
+      { step: "email", email: "", busy: false, notice: null },
+      { step: "email", email: "", busy: true, notice: null },
+      { step: "code", email: "a@b.co", busy: false, notice: "wrongCode" },
+      { step: "code", email: "a@b.co", busy: true, notice: null, resending: true },
+      { step: "staffSession", canSignOut: true, busy: false },
+      { step: "profileFailed", email: "a@b.co", busy: false },
+      { step: "signedIn", email: "a@b.co", busy: false },
+    ] as AccountState[]) {
+      expect(render(state)).not.toMatch(MYANMAR);
+      expect(render(state, true)).not.toMatch(MYANMAR);
+    }
   });
 
   it("email step pre-fills the last address after 'Use another email'", () => {
@@ -62,12 +103,11 @@ describe("AccountView", () => {
     expect(html).toContain('role="alert"');
   });
 
-  it("staff message after a code, in both languages", () => {
+  it("staff message after a code, English only", () => {
     const html = render({ step: "email", email: "", busy: false, notice: "staff" });
     expect(html).toContain(
       "This address belongs to a staff account. Use a different email to buy tickets.",
     );
-    expect(html).toContain("ဝန်ထမ်းအကောင့်");
   });
 
   it("staff session on load: its own text, no form, and no sign-out for a password session", () => {
@@ -75,7 +115,6 @@ describe("AccountView", () => {
     expect(html).toContain("signed in as staff on this site");
     expect(html).toContain("use another browser");
     expect(html).not.toContain("Use a different email");
-    expect(html).toContain("ဝန်ထမ်း");
     expect(html).not.toContain("<input");
     expect(html).not.toContain("<button");
   });
@@ -83,7 +122,6 @@ describe("AccountView", () => {
   it("staff session on load: a left-over code session gets a Sign out button", () => {
     const html = render({ step: "staffSession", canSignOut: true, busy: false });
     expect(html).toMatch(/<button[^>]*>Sign out/);
-    expect(html).toContain("ထွက်ရန်");
   });
 
   it("code step: a 6-digit field, Use another email and Resend", () => {
@@ -94,9 +132,7 @@ describe("AccountView", () => {
     expect(html).toMatch(/<input[^>]*maxlength="12"/i);
     expect(html).toContain("buyer@example.com");
     expect(html).toContain("Use another email");
-    expect(html).toContain("အခြား အီးမေးလ် သုံးရန်");
     expect(html).toContain("Resend code");
-    expect(html).toContain("ကုဒ် ပြန်ပို့ရန်");
   });
 
   it("code step never pre-fills the code field", () => {
@@ -111,15 +147,13 @@ describe("AccountView", () => {
     const html = render({ step: "signedIn", email: "buyer@example.com", busy: false });
     expect(html).toContain("buyer@example.com");
     expect(html).toContain("Sign out");
-    expect(html).toContain("ထွက်ရန်");
     expect(html).not.toContain("<input");
   });
 
-  it("signed in: a My tickets link to /account/tickets, in both languages", () => {
+  it("signed in: a My tickets link to /account/tickets, English only", () => {
     const html = render({ step: "signedIn", email: "buyer@example.com", busy: false });
     expect(html).toMatch(/<a[^>]+href="\/account\/tickets"[^>]*>/);
     expect(html).toContain("My tickets");
-    expect(html).toContain("ကျွန်ုပ်၏ လက်မှတ်များ");
   });
 
   it("signed out: no My tickets link", () => {
@@ -129,7 +163,7 @@ describe("AccountView", () => {
   it("load failure offers Try again", () => {
     const html = render({ step: "loadFailed" });
     expect(html).toContain("Try again");
-    expect(html).toMatch(MYANMAR);
+    expect(html).not.toMatch(MYANMAR);
   });
 
   it("profile failure offers Try again and Use another email", () => {
@@ -138,16 +172,16 @@ describe("AccountView", () => {
     expect(html).toContain("Use another email");
   });
 
-  it("the account-ready notice asks to sign in once more, in both languages", () => {
+  it("the account-ready notice asks to sign in once more, English only", () => {
     const html = render({ step: "email", email: "a@b.co", busy: false, notice: "accountReady" });
     expect(html).toContain("Your account is ready. Sign in once more to continue.");
-    expect(html).toMatch(/[က-႟]/);
+    expect(html).not.toMatch(MYANMAR);
   });
 
   it("the deletion-in-progress notice", () => {
     const html = render({ step: "email", email: "", busy: false, notice: "deletion" });
     expect(html).toContain("being deleted");
-    expect(html).toMatch(MYANMAR);
+    expect(html).not.toMatch(MYANMAR);
   });
 
   it("disables the buttons while busy", () => {
@@ -176,7 +210,7 @@ describe("AccountView", () => {
   it("shows Sending… while sending a code", () => {
     const html = render({ step: "email", email: "a@b.co", busy: true, notice: null });
     expect(html).toContain("Sending…");
-    expect(html).toMatch(MYANMAR);
+    expect(html).not.toMatch(MYANMAR);
   });
 
   it("shows Checking… while verifying, and Sending… on Resend", () => {
@@ -202,12 +236,13 @@ describe("AccountView", () => {
     expect(back).toMatch(/autofocus/i);
   });
 
-  it("marks new Myanmar strings for native review", () => {
+  it("has no native-review notes left (English only)", () => {
     const src = readFileSync(
       path.resolve(process.cwd(), "src/app/(public)/account/AccountSignIn.tsx"),
       "utf8",
     );
-    expect(src).toMatch(/native review/i);
+    expect(src).not.toMatch(/native review/i);
+    expect(src).not.toContain("font-myanmar");
   });
 
   it("never logs or puts the code in a URL", () => {
@@ -283,7 +318,7 @@ describe("AccountView — Continue with Google", () => {
       "Google sign-in doesn&#x27;t work inside this app. Open this page in Chrome or Safari, or use an email code.",
     );
     expect(html).toMatch(/<button[^>]*>[^]*Copy link/);
-    expect(html).toMatch(MYANMAR);
+    expect(html).not.toMatch(MYANMAR);
     // The email code still works there.
     expect(html).toMatch(/<input[^>]*type="email"/);
   });
@@ -301,11 +336,11 @@ describe("AccountView — Continue with Google", () => {
     expect(html).not.toContain("Sending…");
   });
 
-  it("the google_failed notice, in both languages", () => {
+  it("the google_failed notice, English only", () => {
     const html = render({ step: "email", email: "", busy: false, notice: "googleFailed" });
     expect(html).toContain("We couldn&#x27;t sign you in with Google");
     expect(html).toContain('role="alert"');
-    expect(html).toMatch(MYANMAR);
+    expect(html).not.toMatch(MYANMAR);
   });
 
   it("only the email step offers Google", () => {
