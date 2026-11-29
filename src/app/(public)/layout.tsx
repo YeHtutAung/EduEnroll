@@ -6,6 +6,9 @@ import { tenantHasLiveProtectedEvent } from "@/server/tickets/liveProtectedEvent
 import TenantTagManager from "@/components/tracking/TenantTagManager";
 import AdClickCapture from "@/components/tracking/AdClickCapture";
 import WalkInNotice from "@/components/tenant/WalkInNotice";
+import { tenantUsesTicketProtection } from "@/server/tenants/usesTicketProtection";
+import { AccountDialogProvider } from "@/components/tenant/AccountDialog";
+import TenantAccountMenu from "@/components/tenant/TenantAccountMenu";
 
 // ─── Server component: resolve tenant name for public pages ─────────────────
 
@@ -20,15 +23,18 @@ export default async function PublicLayout({ children }: { children: React.React
   let logoUrl: string | null = null;
   let orgType = "language_school";
   let gtmContainerId: string | null = null;
+  let tenantId: string | null = null;
+  let showAccount = false;
 
   if (slug) {
     const supabase = createAdminClient();
     const { data: tenant } = (await supabase
       .from("tenants")
-      .select("name, logo_url, org_type")
+      .select("id, name, logo_url, org_type")
       .eq("subdomain", slug)
-      .maybeSingle()) as { data: { name: string; logo_url: string | null; org_type: string } | null; error: unknown };
+      .maybeSingle()) as { data: { id: string; name: string; logo_url: string | null; org_type: string } | null; error: unknown };
 
+    if (tenant?.id) tenantId = tenant.id;
     if (tenant?.name) schoolName = tenant.name;
     if (tenant?.logo_url) logoUrl = tenant.logo_url;
     if (tenant?.org_type) orgType = tenant.org_type;
@@ -41,6 +47,10 @@ export default async function PublicLayout({ children }: { children: React.React
       .eq("subdomain", slug)
       .maybeSingle()) as { data: { gtm_container_id: string | null } | null; error: unknown };
     gtmContainerId = gtmError ? null : (gtm?.gtm_container_id ?? null);
+
+    // The header's Log in / My tickets control shows only on tenants that use
+    // ticket protection. Never throws; a read error answers false.
+    if (tenantId) showAccount = await tenantUsesTicketProtection(supabase, tenantId);
   }
 
   // Org-type specific tagline for header (only shown for language_school)
@@ -73,36 +83,41 @@ export default async function PublicLayout({ children }: { children: React.React
       <TenantTagManager containerId={gtmAllowed ? gtmContainerId : null} />
       <AdClickCapture containerId={gtmAllowed ? gtmContainerId : null} />
       <WalkInNotice tenantSlug={slug || null} />
-      {/* ─── Header ──────────────────────────────────────────────── */}
-      <header className="border-b border-gray-200 bg-white">
-        <div className="mx-auto flex max-w-4xl items-center justify-between px-4 py-4 sm:px-6">
-          {/* Plain <a>: a full page load, so GTM never carries across documents. */}
-          <a href="/" className="flex items-center gap-3">
-            {logoUrl && (
-              // eslint-disable-next-line @next/next/no-img-element
-              <img src={logoUrl} alt="" className="w-10 h-10 rounded-lg object-contain shrink-0" />
-            )}
-            <span className="flex flex-col">
-              <span className="text-xl font-bold text-[#1a6b3c]">{schoolName}</span>
-              {schoolNameMm && (
-                <span className="font-myanmar text-sm text-[#1a6b3c]">{schoolNameMm}</span>
+      <AccountDialogProvider>
+        {/* ─── Header ──────────────────────────────────────────────── */}
+        <header className="border-b border-gray-200 bg-white">
+          <div className="mx-auto flex max-w-4xl items-center justify-between px-4 py-4 sm:px-6">
+            {/* Plain <a>: a full page load, so GTM never carries across documents. */}
+            <a href="/" className="flex items-center gap-3">
+              {logoUrl && (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img src={logoUrl} alt="" className="w-10 h-10 rounded-lg object-contain shrink-0" />
               )}
-            </span>
-          </a>
-          {isLanguageSchool && (
-            <p className="hidden text-right text-xs text-gray-500 sm:block">
-              Japanese Language School
-              <br />
-              <span className="font-myanmar">ဂျပန်ဘာသာ သင်တန်းကျောင်း</span>
-            </p>
-          )}
-        </div>
-      </header>
+              <span className="flex flex-col">
+                <span className="text-xl font-bold text-[#1a6b3c]">{schoolName}</span>
+                {schoolNameMm && (
+                  <span className="font-myanmar text-sm text-[#1a6b3c]">{schoolNameMm}</span>
+                )}
+              </span>
+            </a>
+            <div className="flex items-center gap-4">
+              {isLanguageSchool && (
+                <p className="hidden text-right text-xs text-gray-500 sm:block">
+                  Japanese Language School
+                  <br />
+                  <span className="font-myanmar">ဂျပန်ဘာသာ သင်တန်းကျောင်း</span>
+                </p>
+              )}
+              {showAccount && <TenantAccountMenu />}
+            </div>
+          </div>
+        </header>
 
-      {/* ─── Main ────────────────────────────────────────────────── */}
-      <main className="mx-auto w-full max-w-4xl flex-1 px-4 py-6 sm:px-6 sm:py-10">
-        {children}
-      </main>
+        {/* ─── Main ────────────────────────────────────────────────── */}
+        <main className="mx-auto w-full max-w-4xl flex-1 px-4 py-6 sm:px-6 sm:py-10">
+          {children}
+        </main>
+      </AccountDialogProvider>
 
       {/* ─── Footer ──────────────────────────────────────────────── */}
       <footer className="border-t border-gray-200 bg-gray-50">
