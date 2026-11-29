@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 import type { AccountTicket } from "@/app/api/me/tickets/route";
+import { eventDateLabel } from "./ticketGroups";
 
 // ─── /account/tickets: the buyer's account tickets on this site ─────────────
 //
@@ -61,23 +62,7 @@ export function Card({ children }: { children: ReactNode }) {
 /** Where the sign-in button goes; `next` takes effect once /account reads it (plan Task 11). */
 export const signInHref = (next: string) => `/account?next=${encodeURIComponent(next)}`;
 
-const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-
-function formatDay(value: string): string {
-  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(value);
-  if (!m) return value;
-  const month = MONTHS[Number(m[2]) - 1];
-  return month ? `${Number(m[3])} ${month} ${m[1]}` : value;
-}
-
-/** "20 Dec 2026", or "20 Dec 2026 – 21 Dec 2026" for a multi-day event. Fixed format, no locale. */
-export function eventDateLabel(eventDate: string | null, endDate: string | null): string | null {
-  if (!eventDate) return null;
-  const start = formatDay(eventDate);
-  if (!endDate) return start;
-  const end = formatDay(endDate);
-  return end === start ? start : `${start} – ${end}`;
-}
+export { eventDateLabel };
 
 export type TicketListState =
   | { kind: "loading" }
