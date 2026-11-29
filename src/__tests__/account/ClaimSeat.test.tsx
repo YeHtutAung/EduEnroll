@@ -84,9 +84,9 @@ describe("ClaimSeatView", () => {
     expect(render({ kind: "error", canRetry: false })).toContain("Open the link again");
   });
 
-  it.each(ALL)("every state is bilingual and never renders the token (%j)", (state) => {
+  it.each(ALL)("every state is English only and never renders the token (%j)", (state) => {
     const html = render(state);
-    expect(html).toMatch(MYANMAR);
+    expect(html).not.toMatch(MYANMAR);
     expect(html).not.toContain(TOKEN);
   });
 });

@@ -16,6 +16,8 @@ import {
 // Task 13 (design 5.1–5.2, 5.6): the sign-in gate on a protected event's form
 // and checkout. The server is the control; these are the pages' decisions.
 
+const MYANMAR = /[က-႟]/;
+
 function response(status: number, body: unknown = {}): Response {
   return new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 }
@@ -99,7 +101,8 @@ describe("ProtectedGate", () => {
     expect(html).toContain(`href="/account?next=%2Fenroll%2Fform%3Fslug%3Dsky%26class_id%3Dc1"`);
     // No field before sign-in.
     expect(html).not.toContain("the-form");
-    expect(html).toContain("font-myanmar");
+    expect(html).not.toMatch(MYANMAR);
+    expect(html).not.toContain("font-myanmar");
   });
 
   it("a staff session shows the staff message and no form", () => {
@@ -107,11 +110,14 @@ describe("ProtectedGate", () => {
     expect(html).toContain(STAFF_MESSAGE.replace("'", "&#x27;"));
     expect(html).not.toContain("the-form");
     expect(html).not.toContain("href=");
+    expect(html).not.toMatch(MYANMAR);
   });
 
   it("an unchecked session shows try again and no form", () => {
     const html = renderToStaticMarkup(<ProtectedGate state="unavailable" next={next}>{form}</ProtectedGate>);
-    expect(html).toContain("try again");
+    expect(html).toContain("We couldn&#x27;t check your sign-in. Try again.");
+    expect(html).not.toMatch(/please/i);
+    expect(html).not.toMatch(MYANMAR);
     expect(html).not.toContain("the-form");
   });
 
@@ -126,6 +132,7 @@ describe("ProtectedGate", () => {
     expect(input).toContain('value="buyer@example.com"');
     expect(input).toContain('readonly=""');
     expect(html).toContain("Tickets are sent to your account.");
+    expect(html).not.toMatch(MYANMAR);
     expect(html).not.toContain("Sign in to continue");
   });
 

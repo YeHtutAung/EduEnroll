@@ -222,11 +222,11 @@ describe("LiveTicketView", () => {
     expect(html).toContain("leader@example.test");
   });
 
-  it("ready: a visible countdown and the keep-open notice in both languages", () => {
+  it("ready: a visible countdown and the keep-open notice, English only", () => {
     const html = renderLive(ready({ secondsLeft: 7 }));
     expect(html).toContain("QR changes in 7s");
     expect(html).toContain("Open this page before you arrive and keep it open.");
-    expect(html).toContain("ပွဲသို့ မရောက်မီ");
+    expect(html).not.toMatch(MYANMAR);
   });
 
   it("ready without a QR yet: a placeholder, no image", () => {
@@ -250,10 +250,10 @@ describe("LiveTicketView", () => {
     expect(renderLive(ready())).not.toContain("Add to Home Screen");
   });
 
-  it("the Home Screen hint says to open the page in Safari first (in-app webviews can't add it), in both languages", () => {
+  it("the Home Screen hint says to open the page in Safari first (in-app webviews can't add it), English only", () => {
     const html = renderLive(ready({ showHomeScreenHint: true }));
     expect(html).toContain("open this page in Safari first");
-    expect(html).toContain("Safari တွင် ဦးစွာ ဖွင့်ပါ");
+    expect(html).not.toMatch(MYANMAR);
   });
 
   it("signed out: Sign in, with next set to this ticket", () => {
@@ -299,7 +299,7 @@ describe("LiveTicketView", () => {
 
   it("loading, and a link back to the list", () => {
     const html = renderLive({ kind: "loading" });
-    expect(html).toMatch(MYANMAR);
+    expect(html).not.toMatch(MYANMAR);
     expect(html).toContain('href="/account/tickets"');
   });
 });
@@ -340,6 +340,20 @@ describe("secrets stay out of logs and the page", () => {
 
   it.each(files)("%s has no console.log / console.warn / console.debug", (f) => {
     expect(read(f)).not.toMatch(/console\.(log|warn|info|debug)\(/);
+  });
+
+  it.each([
+    "src/app/(public)/account/tickets/TicketList.tsx",
+    "src/app/(public)/account/tickets/[id]/LiveTicket.tsx",
+    "src/app/(public)/account/tickets/[id]/SeatSharing.tsx",
+    "src/app/(public)/t/claim/ClaimSeat.tsx",
+    "src/components/enroll/ProtectedGate.tsx",
+    "src/components/enroll/OpenMyTickets.tsx",
+  ])("%s is English only: no Myanmar text, no font-myanmar", (f) => {
+    const src = read(f);
+    expect(src).not.toMatch(MYANMAR);
+    expect(src).not.toContain("font-myanmar");
+    expect(src).not.toContain("NEEDS NATIVE REVIEW");
   });
 
   it("the ticket page renders the QR text only as an image", () => {

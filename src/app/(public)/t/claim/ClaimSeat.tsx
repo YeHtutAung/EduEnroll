@@ -3,13 +3,10 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   Card,
-  Inline,
-  Text,
   eventDateLabel,
   linkClass,
   primaryButton,
   signInHref,
-  type Bilingual,
 } from "@/app/(public)/account/tickets/TicketList";
 import {
   decide,
@@ -31,51 +28,38 @@ import {
 // except a 401, which keeps it for the sign-in round trip (or as soon as the
 // preview says the link no longer works). Logs nothing.
 
-// Myanmar text: every `mm` string in this file is new. NEEDS NATIVE REVIEW.
 const COPY = {
-  heading: { en: "Claim a seat", mm: "ထိုင်ခုံ ရယူရန်" },
-  loading: { en: "Loading…", mm: "ခေတ္တစောင့်ပါ…" },
-  ticket: { en: "Ticket", mm: "လက်မှတ်" },
-  claim: { en: "Claim this seat", mm: "ဤထိုင်ခုံကို ရယူမည်" },
-  claiming: { en: "Claiming…", mm: "ရယူနေသည်…" },
-  signInTitle: { en: "Sign in to claim this seat", mm: "ဤထိုင်ခုံကို ရယူရန် ဝင်ရောက်ပါ" },
-  signIn: { en: "Sign in", mm: "ဝင်ရောက်ရန်" },
-  explain: {
-    en: "Sign in with the email you want this seat on. The seat moves to your account and works only on your phone.",
-    mm: "ဤထိုင်ခုံကို ထားလိုသော အီးမေးလ်ဖြင့် ဝင်ရောက်ပါ။ ထိုင်ခုံသည် သင့်အကောင့်သို့ ပြောင်းရွှေ့သွားပြီး သင့်ဖုန်းတွင်သာ အသုံးပြုနိုင်ပါမည်။",
-  },
-  gone: { en: "This link no longer works.", mm: "ဤလင့်ခ်ကို အသုံးပြု၍ မရတော့ပါ။" },
-  goneHelp: {
-    en: "Ask the person who shared it for a new link. If you shared it, it's still your seat.",
-    mm: "မျှဝေပေးသူထံမှ လင့်ခ်အသစ် တောင်းပါ။ ဤလင့်ခ်ကို သင်ကိုယ်တိုင် မျှဝေခဲ့ပါက ထိုင်ခုံသည် သင့်ထံတွင်သာ ရှိနေဆဲဖြစ်ပါသည်။",
-  },
-  noToken: {
-    en: "Open the link again from the message you received.",
-    mm: "သင်လက်ခံရရှိသော မက်ဆေ့ချ်ထဲမှ လင့်ခ်ကို ပြန်ဖွင့်ပါ။", // NEEDS NATIVE REVIEW
-  },
-  limited: { en: "Too many tries. Try again later.", mm: "ကြိုးစားမှု များလွန်းပါသည်။ နောက်မှ ထပ်မံကြိုးစားပါ။" },
-  somethingWrong: {
-    en: "Something went wrong. Please try again.",
-    mm: "တစ်ခုခု မှားယွင်းနေပါသည်။ ထပ်မံကြိုးစားပါ။",
-  },
-  reopenLink: { en: "Open the link again to try again.", mm: "ထပ်မံကြိုးစားရန် လင့်ခ်ကို ပြန်ဖွင့်ပါ။" },
-  tryAgain: { en: "Try again", mm: "ထပ်မံကြိုးစားရန်" },
-  myTickets: { en: "My tickets", mm: "ကျွန်ုပ်၏ လက်မှတ်များ" },
-} satisfies Record<string, Bilingual>;
+  heading: "Claim a seat",
+  loading: "Loading…",
+  ticket: "Ticket",
+  claim: "Claim this seat",
+  claiming: "Claiming…",
+  signInTitle: "Sign in to claim this seat",
+  signIn: "Sign in",
+  explain: "Sign in with the email you want this seat on. The seat moves to your account and works only on your phone.",
+  gone: "This link no longer works.",
+  goneHelp: "Ask the person who shared it for a new link. If you shared it, it's still your seat.",
+  noToken: "Open the link again from the message you received.",
+  limited: "Too many tries. Try again later.",
+  somethingWrong: "Something went wrong. Try again.",
+  reopenLink: "Open the link again to try again.",
+  tryAgain: "Try again",
+  myTickets: "My tickets",
+} as const;
 
-function Problem({ copy, canRetry, onRetry }: { copy: Bilingual; canRetry: boolean; onRetry: () => void }) {
+function Problem({ copy, canRetry, onRetry }: { copy: string; canRetry: boolean; onRetry: () => void }) {
   return (
     <Card>
       <div role="alert" className="mb-4 text-center text-sm text-gray-700">
-        <Text copy={copy} />
+        {copy}
       </div>
       {canRetry ? (
         <button type="button" onClick={onRetry} className={primaryButton}>
-          <Inline copy={COPY.tryAgain} />
+          {COPY.tryAgain}
         </button>
       ) : (
         <p className="text-center text-sm text-gray-600">
-          <Text copy={COPY.reopenLink} />
+          {COPY.reopenLink}
         </p>
       )}
     </Card>
@@ -88,7 +72,7 @@ function Body({ state, onClaim, onRetry }: { state: ClaimSeatState; onClaim: () 
       return (
         <Card>
           <p className="text-center text-sm text-gray-500">
-            <Text copy={COPY.loading} />
+            {COPY.loading}
           </p>
         </Card>
       );
@@ -100,14 +84,13 @@ function Body({ state, onClaim, onRetry }: { state: ClaimSeatState; onClaim: () 
           <h2 className="text-lg font-semibold text-gray-900">{preview.eventName}</h2>
           {date ? <p className="text-sm text-gray-500">{date}</p> : null}
           <p className="mt-3 font-semibold text-gray-900">
-            {preview.tier} · {COPY.ticket.en} {preview.seatNo}
-            <span className="font-myanmar"> / {COPY.ticket.mm} {preview.seatNo}</span>
+            {preview.tier} · {COPY.ticket} {preview.seatNo}
           </p>
           <p className="mt-4 mb-4 text-sm text-gray-700">
-            <Text copy={COPY.explain} />
+            {COPY.explain}
           </p>
           <button type="button" onClick={onClaim} disabled={claiming} className={primaryButton}>
-            <Inline copy={claiming ? COPY.claiming : COPY.claim} />
+            {claiming ? COPY.claiming : COPY.claim}
           </button>
         </Card>
       );
@@ -116,13 +99,13 @@ function Body({ state, onClaim, onRetry }: { state: ClaimSeatState; onClaim: () 
       return (
         <Card>
           <p className="mb-2 text-center font-semibold text-gray-900">
-            <Text copy={COPY.signInTitle} />
+            {COPY.signInTitle}
           </p>
           <p className="mb-4 text-center text-sm text-gray-700">
-            <Text copy={COPY.explain} />
+            {COPY.explain}
           </p>
           <a href={signInHref("/t/claim")} className={primaryButton}>
-            <Inline copy={COPY.signIn} />
+            {COPY.signIn}
           </a>
         </Card>
       );
@@ -130,10 +113,10 @@ function Body({ state, onClaim, onRetry }: { state: ClaimSeatState; onClaim: () 
       return (
         <Card>
           <p className="mb-2 text-center font-semibold text-gray-900">
-            <Text copy={COPY.gone} />
+            {COPY.gone}
           </p>
           <p className="text-center text-sm text-gray-700">
-            <Text copy={COPY.goneHelp} />
+            {COPY.goneHelp}
           </p>
         </Card>
       );
@@ -141,7 +124,7 @@ function Body({ state, onClaim, onRetry }: { state: ClaimSeatState; onClaim: () 
       return (
         <Card>
           <p className="text-center text-sm text-gray-700">
-            <Text copy={COPY.noToken} />
+            {COPY.noToken}
           </p>
         </Card>
       );
@@ -164,13 +147,12 @@ export function ClaimSeatView({
   return (
     <div className="mx-auto max-w-md">
       <div className="mb-8 text-center">
-        <h1 className="text-2xl font-bold text-gray-900">{COPY.heading.en}</h1>
-        <p className="font-myanmar mt-1 text-gray-600">{COPY.heading.mm}</p>
+        <h1 className="text-2xl font-bold text-gray-900">{COPY.heading}</h1>
       </div>
       <Body state={state} onClaim={onClaim} onRetry={onRetry} />
       <p className="mt-6 text-center">
         <a href="/account/tickets" className={linkClass}>
-          <Inline copy={COPY.myTickets} />
+          {COPY.myTickets}
         </a>
       </p>
     </div>

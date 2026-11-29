@@ -15,9 +15,6 @@ import { eventDateLabel, groupTickets, type ChipTone, type EventGroup, type Tick
 // GET /api/me/tickets and wires Log in / Log out. The list carries no token,
 // QR or key: each ticket's live QR is on /account/tickets/<id>. Logs nothing.
 
-// Still imported by LiveTicket, SeatSharing and ClaimSeat; removed in plan Task 7.
-export type Bilingual = { en: string; mm: string };
-
 const COPY = {
   heading: "Your tickets",
   loading: "Loading…",
@@ -33,23 +30,6 @@ const COPY = {
 export const primaryButton =
   "inline-block w-full rounded-lg bg-[#1a6b3c] px-5 py-3 text-center text-sm font-semibold text-white hover:bg-[#155d33] transition-colors disabled:opacity-50 disabled:cursor-not-allowed";
 export const linkClass = "text-sm font-medium text-[#1a6b3c] underline hover:text-[#155d33]";
-
-export function Text({ copy, className = "" }: { copy: Bilingual; className?: string }) {
-  return (
-    <>
-      <span className={className}>{copy.en}</span>
-      <span className={`font-myanmar block ${className}`}>{copy.mm}</span>
-    </>
-  );
-}
-
-export function Inline({ copy }: { copy: Bilingual }) {
-  return (
-    <>
-      {copy.en} / <span className="font-myanmar">{copy.mm}</span>
-    </>
-  );
-}
 
 export function Card({ children }: { children: ReactNode }) {
   return <div className="rounded-xl border border-gray-200 bg-white p-6 shadow-sm">{children}</div>;
