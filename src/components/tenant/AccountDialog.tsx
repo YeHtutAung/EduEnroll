@@ -3,7 +3,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import dynamic from "next/dynamic";
 import type { AccountState } from "@/app/(public)/account/accountFlow";
-import { canDismiss, closeAction, sessionMayExist } from "./accountDialogPolicy";
+import { canDismiss, closeAction, dialogDestination, sessionMayExist, type DialogAfter } from "./accountDialogPolicy";
 
 // ─── The log-in pop-up, shared by the header and the gate (design 2026-11-29 §4)
 //
@@ -21,7 +21,7 @@ const AccountSignIn = dynamic(() => import("@/app/(public)/account/AccountSignIn
 const FOCUSABLE =
   'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
-type AccountDialogApi = { open: () => void };
+type AccountDialogApi = { open: (options?: { after?: DialogAfter }) => void };
 const DialogContext = createContext<AccountDialogApi | null>(null);
 
 /** The opener, or null outside the provider (callers fall back to /account). */
@@ -30,17 +30,18 @@ export function useAccountDialog(): AccountDialogApi | null {
 }
 
 export function AccountDialogProvider({ children }: { children: ReactNode }) {
-  const [isOpen, setOpen] = useState(false);
-  const api = useMemo<AccountDialogApi>(() => ({ open: () => setOpen(true) }), []);
+  // null = closed; otherwise where the buyer lands after log-in.
+  const [after, setAfter] = useState<DialogAfter | null>(null);
+  const api = useMemo<AccountDialogApi>(() => ({ open: (options) => setAfter(options?.after ?? "stay") }), []);
   return (
     <DialogContext.Provider value={api}>
       {children}
-      {isOpen && <AccountDialog onClose={() => setOpen(false)} />}
+      {after && <AccountDialog after={after} onClose={() => setAfter(null)} />}
     </DialogContext.Provider>
   );
 }
 
-function AccountDialog({ onClose }: { onClose: () => void }) {
+function AccountDialog({ after, onClose }: { after: DialogAfter; onClose: () => void }) {
   const stateRef = useRef<AccountState | null>(null);
   const touched = useRef(false);
   const [dismissable, setDismissable] = useState(true);
@@ -51,8 +52,10 @@ function AccountDialog({ onClose }: { onClose: () => void }) {
   // the mount effect below) stable, so focus isn't pulled back to the panel.
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
-  // The page the pop-up opened on: Google returns here.
-  const [next] = useState(() => `${window.location.pathname}${window.location.search}`);
+  // Where Google returns and where a signed-in buyer lands, fixed at open.
+  const [dest] = useState(() =>
+    dialogDestination(after, `${window.location.pathname}${window.location.search}`),
+  );
 
   const close = useCallback(() => {
     if (!canDismiss(stateRef.current)) return;
@@ -135,8 +138,10 @@ function AccountDialog({ onClose }: { onClose: () => void }) {
         </button>
         <AccountSignIn
           mode="dialog"
-          next={next}
-          onSignedIn={() => window.location.reload()}
+          next={dest.next}
+          onSignedIn={() =>
+            dest.onSignedIn === "assign" ? window.location.assign("/account/tickets") : window.location.reload()
+          }
           onStateChange={(s) => {
             stateRef.current = s;
             if (sessionMayExist(s)) touched.current = true;

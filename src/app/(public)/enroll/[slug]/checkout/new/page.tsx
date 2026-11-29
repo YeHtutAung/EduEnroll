@@ -9,7 +9,6 @@ import {
   type CheckoutNewResult,
   type OrderAttempt,
 } from "@/lib/enrollment/trustedOfficialCheckout";
-import ProtectedNotice from "@/components/enroll/ProtectedNotice";
 import ProtectedGate from "@/components/enroll/ProtectedGate";
 import { useAccountDialog } from "@/components/tenant/AccountDialog";
 import { currentSignInHref, eventIsProtected, resolveProtectedGate, type GateState } from "@/lib/enrollment/protectedGate";
@@ -94,7 +93,6 @@ function CheckoutNew() {
   if (gate !== "open" && gate !== "signedIn") {
     return (
       <div className="min-h-screen flex flex-col items-center justify-center gap-4 px-5" style={{ background: "#f7f5ef" }}>
-        <ProtectedNotice className="w-full max-w-md" />
         <div className="w-full">
           <ProtectedGate state={gate} next={currentSignInHref()} onSignIn={accountDialog?.open} />
         </div>

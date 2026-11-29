@@ -56,9 +56,9 @@ describe("ClaimSeatView", () => {
 
   it("signIn links to /account?next=%2Ft%2Fclaim", () => {
     const html = render({ kind: "signIn" });
-    expect(html).toContain("Sign in to claim this seat");
+    expect(html).toContain("Log in to claim this seat");
     expect(html).toContain('href="/account?next=%2Ft%2Fclaim"');
-    expect(html).toContain("Sign in with the email you want this seat on.");
+    expect(html).toContain("Log in with the email you want this seat on.");
   });
 
   it("gone reads naturally for a friend and for the leader opening their own link", () => {
@@ -84,9 +84,9 @@ describe("ClaimSeatView", () => {
     expect(render({ kind: "error", canRetry: false })).toContain("Open the link again");
   });
 
-  it.each(ALL)("every state is bilingual and never renders the token (%j)", (state) => {
+  it.each(ALL)("every state is English only and never renders the token (%j)", (state) => {
     const html = render(state);
-    expect(html).toMatch(MYANMAR);
+    expect(html).not.toMatch(MYANMAR);
     expect(html).not.toContain(TOKEN);
   });
 });

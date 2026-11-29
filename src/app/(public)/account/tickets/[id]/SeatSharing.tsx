@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, type Ref } from "react";
 import type { AccountTicket } from "@/app/api/me/tickets/route";
-import { Inline, Text, primaryButton, type Bilingual } from "../TicketList";
+import { primaryButton } from "../TicketList";
 import { canShareSheet, isPhoneUserAgent, shareSheet, shareTargets } from "./shareTargets";
 
 // ─── Seat sharing on /account/tickets/[id] (design 6.4, plan 4 Task 11) ─────
@@ -21,66 +21,40 @@ import { canShareSheet, isPhoneUserAgent, shareSheet, shareTargets } from "./sha
 // URL. A reload forgets it; the leader then sees "Link sent" and can cancel or
 // make a new link. This file logs nothing.
 
-// Myanmar text: every `mm` string in this file is new. NEEDS NATIVE REVIEW.
 const COPY = {
-  share: { en: "Share this seat", mm: "ဤထိုင်ခုံကို မျှဝေရန်" }, // NEEDS NATIVE REVIEW
-  shareHelp: {
-    en: "Send the link to one friend. They sign in and claim the seat on their own phone.",
-    mm: "လင့်ခ်ကို သူငယ်ချင်း တစ်ဦးထံ ပို့ပါ။ ၎င်းတို့ ဝင်ရောက်ပြီး ၎င်းတို့ဖုန်းဖြင့် ထိုင်ခုံကို ရယူနိုင်ပါသည်။", // NEEDS NATIVE REVIEW
-  },
-  newLinkReplaces: {
-    en: "A new link replaces the one you sent.",
-    mm: "လင့်ခ်အသစ်သည် ပို့ထားသော လင့်ခ်ကို အစားထိုးပါမည်။", // NEEDS NATIVE REVIEW
-  },
-  linkSent: { en: "Link sent", mm: "လင့်ခ် ပို့ပြီး" }, // NEEDS NATIVE REVIEW
-  shareLink: { en: "Share link", mm: "မျှဝေရန် လင့်ခ်" }, // NEEDS NATIVE REVIEW
-  copy: { en: "Copy", mm: "ကူးယူရန်" }, // NEEDS NATIVE REVIEW
-  copied: { en: "Copied", mm: "ကူးယူပြီး" }, // NEEDS NATIVE REVIEW
-  cancelLink: { en: "Cancel link", mm: "လင့်ခ် ပယ်ဖျက်ရန်" }, // NEEDS NATIVE REVIEW
-  sharingCloses: { en: "Sharing closes", mm: "မျှဝေခြင်း ပိတ်မည့်အချိန်" }, // NEEDS NATIVE REVIEW
-  yangonTime: { en: "Myanmar time", mm: "မြန်မာစံတော်ချိန်" }, // NEEDS NATIVE REVIEW
-  giveBackTo: { en: "Give back to", mm: "ပြန်ပေးရန်" }, // NEEDS NATIVE REVIEW
-  confirmGiveBack: {
-    en: "Give this seat back? Your QR stops working.",
-    mm: "ဤထိုင်ခုံကို ပြန်ပေးမလား။ သင့် QR ကုဒ် အသုံးပြု၍ မရတော့ပါ။", // NEEDS NATIVE REVIEW
-  },
-  yesGiveBack: { en: "Yes, give it back", mm: "ဟုတ်ကဲ့၊ ပြန်ပေးမည်" }, // NEEDS NATIVE REVIEW
-  keep: { en: "Keep it", mm: "ဆက်ထားမည်" }, // NEEDS NATIVE REVIEW
-  closed: {
-    en: "Sharing has closed for this event.",
-    mm: "ဤပွဲအတွက် မျှဝေခြင်း ပိတ်သွားပါပြီ။", // NEEDS NATIVE REVIEW
-  },
-  gone: {
-    en: "This seat can't be shared or given back any more.",
-    mm: "ဤထိုင်ခုံကို မျှဝေခြင်း သို့မဟုတ် ပြန်ပေးခြင်း မပြုလုပ်နိုင်တော့ပါ။", // NEEDS NATIVE REVIEW
-  },
-  tooMany: {
-    en: "Too many tries. Try again later.",
-    mm: "ကြိုးစားမှု များလွန်းပါသည်။ နောက်မှ ထပ်မံကြိုးစားပါ။", // NEEDS NATIVE REVIEW
-  },
-  somethingWrong: {
-    en: "Something went wrong. Please try again.",
-    mm: "တစ်ခုခု မှားယွင်းနေပါသည်။ ထပ်မံကြိုးစားပါ။",
-  },
-  shareSheet: { en: "Share…", mm: "မျှဝေရန်…" }, // NEEDS NATIVE REVIEW
+  share: "Share this seat",
+  shareHelp: "Send the link to one friend. They sign in and claim the seat on their own phone.",
+  newLinkReplaces: "A new link replaces the one you sent.",
+  linkSent: "Link sent",
+  shareLink: "Share link",
+  copy: "Copy",
+  copied: "Copied",
+  cancelLink: "Cancel link",
+  sharingCloses: "Sharing closes",
+  yangonTime: "Myanmar time",
+  giveBackTo: "Give back to",
+  confirmGiveBack: "Give this seat back? Your QR stops working.",
+  yesGiveBack: "Yes, give it back",
+  keep: "Keep it",
+  closed: "Sharing has closed for this event.",
+  gone: "This seat can't be shared or given back any more.",
+  tooMany: "Too many tries. Try again later.",
+  somethingWrong: "Something went wrong. Try again.",
+  shareSheet: "Share…",
   // {event} is replaced with the event's name, or with anEvent.
-  shareMessage: {
-    en: "I'm sharing a seat for {event} with you. Open this link to claim it:",
-    mm: "{event} အတွက် ထိုင်ခုံတစ်ခုကို သင့်ထံ မျှဝေပေးပါသည်။ ရယူရန် ဤလင့်ခ်ကို ဖွင့်ပါ:", // NEEDS NATIVE REVIEW
-  },
-  anEvent: { en: "an event", mm: "ပွဲတစ်ခု" }, // NEEDS NATIVE REVIEW
-} satisfies Record<string, Bilingual>;
+  shareMessage: "I'm sharing a seat for {event} with you. Open this link to claim it:",
+  anEvent: "an event",
+} as const;
 
 /**
- * The text sent with the share link: English, then Myanmar. The API falls
- * back to "Event" when it has no name, so that counts as no name too.
+ * The text sent with the share link (the link itself is sent whole, beside
+ * it). The API falls back to "Event" when it has no name, so that counts as
+ * no name too.
  */
 export function shareMessage(eventName: string | null | undefined): string {
   const name = eventName?.trim();
   const known = name && name !== "Event" ? name : null;
-  const en = COPY.shareMessage.en.replace("{event}", known ?? COPY.anEvent.en);
-  const mm = COPY.shareMessage.mm.replace("{event}", known ?? COPY.anEvent.mm);
-  return `${en}\n${mm}`;
+  return COPY.shareMessage.replace("{event}", known ?? COPY.anEvent);
 }
 
 const secondaryButton =
@@ -155,7 +129,7 @@ function ShareToApps({ url, eventName, isPhone, shareSheetAvailable, onShareShee
           onClick={onShareSheet}
           className="inline-flex items-center justify-center rounded-lg bg-[#1a6b3c] px-4 py-2 text-sm font-semibold text-white hover:bg-[#155d33]"
         >
-          <Inline copy={COPY.shareSheet} />
+          {COPY.shareSheet}
         </button>
       ) : null}
       {isPhone ? (
@@ -180,10 +154,7 @@ function ClosesAt({ at }: { at: number | null }) {
   const when = shareClosesLabel(at);
   return (
     <p className="mt-2 text-center text-xs text-gray-500">
-      {COPY.sharingCloses.en} {when} ({COPY.yangonTime.en}) /{" "}
-      <span className="font-myanmar">
-        {COPY.sharingCloses.mm} {when} ({COPY.yangonTime.mm})
-      </span>
+      {COPY.sharingCloses} {when} ({COPY.yangonTime})
     </p>
   );
 }
@@ -192,7 +163,7 @@ function ErrorLine({ error }: { error: SharingUi["error"] }) {
   if (!error) return null;
   return (
     <div role="alert" className="mb-3 text-center text-sm text-red-800">
-      <Text copy={error === "limited" ? COPY.tooMany : COPY.somethingWrong} />
+      {error === "limited" ? COPY.tooMany : COPY.somethingWrong}
     </div>
   );
 }
@@ -205,7 +176,7 @@ function LeaderSharing(props: SeatSharingViewProps) {
       {ui.url ? (
         <div className="mb-3">
           <label htmlFor="share-link" className="mb-1 block text-xs font-medium text-gray-600">
-            <Inline copy={COPY.shareLink} />
+            {COPY.shareLink}
           </label>
           <div className="flex gap-2">
             <input
@@ -224,7 +195,7 @@ function LeaderSharing(props: SeatSharingViewProps) {
               onClick={props.onCopy}
               className="shrink-0 rounded-lg bg-[#1a6b3c] px-4 py-2 text-sm font-semibold text-white hover:bg-[#155d33]"
             >
-              {ui.copied ? <Inline copy={COPY.copied} /> : <Inline copy={COPY.copy} />}
+              {ui.copied ? COPY.copied : COPY.copy}
             </button>
           </div>
           <ShareToApps
@@ -237,21 +208,21 @@ function LeaderSharing(props: SeatSharingViewProps) {
         </div>
       ) : ui.linkOpen ? (
         <p className="mb-3 text-center text-sm font-medium text-gray-800">
-          <Inline copy={COPY.linkSent} />
+          {COPY.linkSent}
         </p>
       ) : null}
       {ui.linkOpen ? (
         <button type="button" onClick={props.onCancelLink} disabled={ui.busy} className={`mb-2 ${secondaryButton}`}>
-          <Inline copy={COPY.cancelLink} />
+          {COPY.cancelLink}
         </button>
       ) : null}
       {ui.url ? null : (
         <>
           <button type="button" onClick={props.onShare} disabled={ui.busy} className={primaryButton}>
-            <Inline copy={COPY.share} />
+            {COPY.share}
           </button>
           <p className="mt-2 text-center text-xs text-gray-600">
-            <Text copy={ui.linkOpen ? COPY.newLinkReplaces : COPY.shareHelp} />
+            {ui.linkOpen ? COPY.newLinkReplaces : COPY.shareHelp}
           </p>
         </>
       )}
@@ -269,18 +240,18 @@ function HolderGiveBack(props: SeatSharingViewProps) {
       {ui.confirmingGiveBack ? (
         <>
           <p className="mb-3 text-center text-sm font-medium text-gray-900">
-            <Text copy={COPY.confirmGiveBack} />
+            {COPY.confirmGiveBack}
           </p>
           <button type="button" onClick={props.onConfirmGiveBack} disabled={ui.busy} className={`mb-2 ${primaryButton}`}>
-            <Inline copy={COPY.yesGiveBack} />
+            {COPY.yesGiveBack}
           </button>
           <button type="button" onClick={props.onKeep} disabled={ui.busy} className={secondaryButton}>
-            <Inline copy={COPY.keep} />
+            {COPY.keep}
           </button>
         </>
       ) : (
         <button type="button" onClick={props.onAskGiveBack} disabled={ui.busy} className={secondaryButton}>
-          {COPY.giveBackTo.en} {leader} / <span className="font-myanmar">{leader} {COPY.giveBackTo.mm}</span>
+          {COPY.giveBackTo} {leader}
         </button>
       )}
       <ClosesAt at={ticket.shareClosesAt} />
@@ -288,10 +259,10 @@ function HolderGiveBack(props: SeatSharingViewProps) {
   );
 }
 
-function Note({ copy }: { copy: Bilingual }) {
+function Note({ copy }: { copy: string }) {
   return (
     <p className="text-center text-sm text-gray-600">
-      <Text copy={copy} />
+      {copy}
     </p>
   );
 }

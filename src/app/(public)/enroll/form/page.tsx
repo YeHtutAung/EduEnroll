@@ -16,7 +16,6 @@ import type { SizeNote } from "@/lib/enrollment/sizeChart";
 import { emailBlockedFor, emailBlockedMessage, emailTypoToConfirm } from "@/lib/enrollment/emailAddress";
 import { isAccountEmailKey } from "@/lib/enrollment/accountEmail";
 import AttendeeSection, { AttendeeTotals, type AttendeeCardSlot } from "@/components/enrollment/AttendeeSection";
-import ProtectedNotice from "@/components/enroll/ProtectedNotice";
 import ProtectedGate, { AccountEmailField } from "@/components/enroll/ProtectedGate";
 import { useAccountDialog } from "@/components/tenant/AccountDialog";
 import { currentSignInHref, resolveProtectedGate, type GateState } from "@/lib/enrollment/protectedGate";
@@ -908,12 +907,10 @@ function EnrollmentFormPage() {
   if (gate !== "open" && gate !== "signedIn") {
     return (
       <PageWrapper schoolName={schoolName} primaryColor={primaryColor} logoUrl={logoUrl}>
-        <ProtectedNotice className="mx-auto mb-6 max-w-md" />
         <ProtectedGate state={gate} next={currentSignInHref()} onSignIn={accountDialog?.open} />
       </PageWrapper>
     );
   }
-  const protectedNotice = gate === "signedIn" ? <ProtectedNotice className="mb-6" /> : null;
 
   const isEvent = labels?.orgType === "event";
   const intakeNameMM = isEvent ? null : getIntakeNameMM(intake.name, intake.year);
@@ -924,7 +921,6 @@ function EnrollmentFormPage() {
       <PageWrapper schoolName={schoolName} primaryColor={primaryColor} logoUrl={logoUrl}>
       <div className="mx-auto max-w-md">
         <StepIndicator step={1} color={primaryColor} />
-        {protectedNotice}
 
         {/* Selected class/cart summary */}
         {isCartMode ? (
@@ -1067,7 +1063,6 @@ function EnrollmentFormPage() {
     <PageWrapper schoolName={schoolName} primaryColor={primaryColor} logoUrl={logoUrl}>
     <div className="mx-auto max-w-md">
       <StepIndicator step={2} color={primaryColor} />
-      {protectedNotice}
 
       <h2 className="mb-6 text-lg font-semibold text-gray-900">
         Review & Confirm / <span className="font-myanmar">ပြန်လည်စစ်ဆေးပြီး အတည်ပြုပါ</span>

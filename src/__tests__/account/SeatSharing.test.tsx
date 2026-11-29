@@ -41,6 +41,8 @@ function ticket(over: Partial<AccountTicket> = {}): AccountTicket {
     canShare: false,
     canGiveBack: false,
     shareClosesAt: CUTOFF,
+    orderRef: "LM-1",
+    eventImageUrl: null,
     ...over,
   };
 }
@@ -75,11 +77,11 @@ describe("shareClosesLabel", () => {
 });
 
 describe("SeatSharingView: leader", () => {
-  it("canShare: Share this seat and when sharing closes, in both languages", () => {
+  it("canShare: Share this seat and when sharing closes, English only", () => {
     const html = render(ticket({ canShare: true }));
     expect(html).toContain("Share this seat");
     expect(html).toContain("Sharing closes 19 Dec 2026, 00:00");
-    expect(html).toMatch(MYANMAR);
+    expect(html).not.toMatch(MYANMAR);
     expect(html).not.toContain("Link sent");
     expect(html).not.toContain("Cancel link");
     expect(html).not.toContain("<input");
@@ -174,7 +176,7 @@ describe("SeatSharingView: share to an app", () => {
     expect(html).not.toContain("viber://");
   });
 
-  it("the shared text names the event, in both languages, and the hrefs carry the encoded secret", () => {
+  it("the shared text names the event, English only, and the hrefs carry the encoded secret", () => {
     const html = renderWith(shown, { isPhone: true });
     // (The apostrophe in "I'm" is HTML-escaped in the attribute, so match after it.)
     expect(html).toContain(encodeURIComponent("sharing a seat for Sky Festival with you. Open this link to claim it:"));
@@ -183,10 +185,10 @@ describe("SeatSharingView: share to an app", () => {
 });
 
 describe("shareMessage", () => {
-  it("names the event, English then Myanmar", () => {
+  it("names the event, English only, and keeps the link out of the text", () => {
     const m = shareMessage("Sky Festival");
     expect(m).toContain("I'm sharing a seat for Sky Festival with you. Open this link to claim it:");
-    expect(m).toMatch(MYANMAR);
+    expect(m).not.toMatch(MYANMAR);
     expect(m.indexOf("I'm sharing")).toBe(0);
   });
 
@@ -203,7 +205,7 @@ describe("SeatSharingView: holder", () => {
   it("canGiveBack: Give back to the leader", () => {
     const html = render(holder);
     expect(html).toContain("Give back to k***@gmail.com");
-    expect(html).toMatch(MYANMAR);
+    expect(html).not.toMatch(MYANMAR);
     expect(html).not.toContain("Share this seat");
     expect(html).toContain("Sharing closes 19 Dec 2026, 00:00");
   });
@@ -246,11 +248,11 @@ describe("SeatSharingView: closed or void", () => {
     expect(render(ticket({ status: "void", canShare: true, linkOpen: true }))).toBe("");
   });
 
-  it("after a 404: a short line, in both languages, and no buttons", () => {
+  it("after a 404: a short line, English only, and no buttons", () => {
     for (const t of [ticket({ canShare: true, linkOpen: true }), ticket({ role: "holder", canGiveBack: true })]) {
       const html = render(t, { gone: true, linkOpen: false });
       expect(html).toContain("This seat can&#x27;t be shared or given back any more.");
-      expect(html).toMatch(MYANMAR);
+      expect(html).not.toMatch(MYANMAR);
       expect(html).not.toContain("<button");
       expect(html).not.toContain("Something went wrong");
     }
