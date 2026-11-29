@@ -413,14 +413,14 @@ export interface AccountSignInProps {
 export default function AccountSignIn({ mode = "page", next, onSignedIn, onStateChange }: AccountSignInProps = {}) {
 ```
 
-Import `bootPlan` and `type AccountMode` from `./accountFlow` alongside the existing imports.
+In the `./accountFlow` import list, add `bootPlan` and `type AccountMode`, and **remove `noticeFromSearch`**: after this change its only use moves into `bootPlan`, and an unused import fails lint (`@typescript-eslint/no-unused-vars` via `next/typescript`). Keep `nextFromSearch` and `hrefWithoutNotice`; they are still used.
 
 In the effect runner, replace the `goNext` case:
 
 ```tsx
       case "goNext": {
-        // Dialog mode reloads the page on signedIn instead (see the effect below).
         if (mode === "dialog") return;
+        // (Dialog mode reloads the page on signedIn instead; see the effect below.)
         // effect.to passed safeNext(): a same-origin path only.
         router.replace(effect.to);
         return;
@@ -509,8 +509,20 @@ describe("AccountDialogProvider", () => {
     renderToStaticMarkup(<Probe seen={seen} />);
     expect(seen.value).toBeNull();
   });
+
+  it("each open mounts a fresh sign-in flow (source)", () => {
+    const src = readFileSync(path.join(process.cwd(), "src/components/tenant/AccountDialog.tsx"), "utf8");
+    // The dialog (and the AccountSignIn inside it) exists only while open,
+    // so closing unmounts it and the next open boots fresh.
+    expect(src).toContain("{isOpen && <AccountDialog");
+    const provider = src.slice(src.indexOf("export function AccountDialogProvider"), src.indexOf("function AccountDialog("));
+    expect(provider).not.toContain("<AccountSignIn");
+    expect(src.slice(src.indexOf("function AccountDialog("))).toContain("<AccountSignIn");
+  });
 });
 ```
+
+Add `import { readFileSync } from "node:fs";` and `import path from "node:path";` at the top of this test file.
 
 - [ ] **Step 2: Run it, expect FAIL.**
 - [ ] **Step 3: Implement**
