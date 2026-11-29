@@ -1,7 +1,6 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
-import { useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
 import { isPasswordSession } from "@/lib/authMethod";
 import { isInAppBrowser } from "@/lib/inAppBrowser";
@@ -498,7 +497,6 @@ export default function AccountSignIn({ mode = "page", next, onSignedIn, onState
   const mounted = useRef(true);
   const [inAppBrowser, setInAppBrowser] = useState(false);
   const [linkCopied, setLinkCopied] = useState(false);
-  const router = useRouter();
   /** `?next=` through safeNext(), read once at mount (/account until then). */
   const ctxRef = useRef<AccountContext>({ next: nextFromSearch("") });
 
@@ -600,9 +598,10 @@ export default function AccountSignIn({ mode = "page", next, onSignedIn, onState
       }
       case "goNext": {
         if (mode === "dialog") return;
-        // (Dialog mode reloads the page on signedIn instead; see the effect below.)
-        // effect.to passed safeNext(): a same-origin path only.
-        router.replace(effect.to);
+        // (Dialog mode handles signedIn itself; see the effect below.)
+        // A full load, so the header (which checks the session once, on mount)
+        // re-checks after sign-in. effect.to passed safeNext(): same-origin.
+        window.location.assign(effect.to);
         return;
       }
       case "signOutLocal": {

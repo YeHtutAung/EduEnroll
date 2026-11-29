@@ -191,8 +191,13 @@ export function bootPlan(
   dialogNext?: string,
 ): { next: string; notice: string | null; stripNotice: boolean } {
   if (mode === "dialog") return { next: safeNext(dialogNext ?? ""), notice: null, stripNotice: false };
+  const raw = new URLSearchParams(search).get("next");
+  const safe = nextFromSearch(search);
+  // No ?next=, or an unsafe one: land on My tickets (spec 2026-11-29 buyer UI §5).
+  // An explicit safe ?next= (including /account itself) is kept.
+  const next = raw && (safe !== DEFAULT_NEXT || raw === DEFAULT_NEXT) ? safe : "/account/tickets";
   const notice = noticeFromSearch(search);
-  return { next: nextFromSearch(search), notice, stripNotice: notice !== null };
+  return { next, notice, stripNotice: notice !== null };
 }
 
 export function normalizeEmail(raw: string): string {
