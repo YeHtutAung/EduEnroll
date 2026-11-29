@@ -58,7 +58,9 @@ export function groupTickets(tickets: AccountTicket[]): EventGroup[] {
     const key = t.orderRef ? `${t.eventId}\u0000ref\u0000${t.orderRef}` : `${t.eventId}\u0000id\u0000${t.id}`;
     let order = orderByKey.get(key);
     if (!order) {
-      order = { orderRef: t.orderRef, label: t.orderRef ? `Order ${t.orderRef}` : "Order", count: 0, rows: [] };
+      // A holder's row carries no order ref (the API keeps the leader's ref from them).
+      const label = t.orderRef ? `Order ${t.orderRef}` : t.role === "holder" ? "Shared with you" : "Order";
+      order = { orderRef: t.orderRef, label, count: 0, rows: [] };
       orderByKey.set(key, order);
       orderRows.set(order, []);
       ev.orders.push(order);

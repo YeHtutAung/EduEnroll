@@ -342,6 +342,20 @@ describe("GET /api/me/tickets: seat sharing (plan 4 Task 9)", () => {
     expect(t.claimed).toMatchObject({ role: "holder", leaderEmail: "l***@example.test", sharedWith: null, linkOpen: false });
   });
 
+  it("a holder never receives the leader's order reference (it opens the order's details)", async () => {
+    ticketsResult = { data: [row("own", { enrollments: { buyer_id: BUYER, status: "confirmed", enrollment_ref: "LM-MINE" } })], error: null };
+    heldResult = {
+      data: [held("claimed", { enrollments: { buyer_id: OTHER_BUYER, status: "confirmed", enrollment_ref: "LM-THEIRS" } })],
+      error: null,
+    };
+    profilesResult = { data: [{ id: OTHER_BUYER, email: "leader@example.test" }], error: null };
+    const body = await ok();
+    const t = byId(body);
+    expect(t.own).toMatchObject({ role: "leader", orderRef: "LM-MINE" });
+    expect(t.claimed).toMatchObject({ role: "holder", orderRef: "" });
+    expect(JSON.stringify(body)).not.toContain("LM-THEIRS");
+  });
+
   it("a leader's seat a friend holds: sharedWith masked, bound false, can't share", async () => {
     ticketsResult = { data: [row("away", { holder_buyer_id: FRIEND })], error: null };
     devicesResult = { data: [{ ticket_id: "away" }], error: null };

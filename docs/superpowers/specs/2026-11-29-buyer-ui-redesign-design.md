@@ -100,7 +100,7 @@ The sign-in email step in `AccountSignIn`, the same view for the page and the po
 ### 6. My tickets, layout 3A
 
 **API.** `GET /api/me/tickets` adds two read-only fields to each `AccountTicket`:
-- `orderRef: string`, from `enrollments.enrollment_ref`. The column is non-null and the join is `enrollments!inner`; if it is somehow empty, the row is grouped under its own order with the line "Order";
+- `orderRef: string`, from `enrollments.enrollment_ref`, **on the order's own rows only** (role leader). A holder row gets `""` and is labelled "Shared with you": the reference opens the order's details elsewhere, so it must never reach someone who only holds a seat (Codex P1 on #511). The column is non-null and the join is `enrollments!inner`; if it is somehow empty, the row is grouped under its own order with the line "Order";
 - `eventImageUrl: string | null`, from `intakes.hero_image_url`.
 
 Both come in the existing select. No other query, and no migration.

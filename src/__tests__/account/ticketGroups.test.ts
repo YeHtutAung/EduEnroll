@@ -41,6 +41,12 @@ describe("groupTickets", () => {
     expect(ev.orders[0].rows.map((r) => r.seatLine)).toEqual(["Ticket 1 of 1", "Ticket 2"]);
   });
 
+  it("a held seat (no order ref: the API never sends a holder the leader's ref) is labelled 'Shared with you'", () => {
+    const [ev] = groupTickets([t({ id: "h", role: "holder", orderRef: "", leaderEmail: "y***@gmail.com" })]);
+    expect(ev.orders[0].label).toBe("Shared with you");
+    expect(ev.orders[0].rows[0].seatLine).toBe("Ticket 1");
+  });
+
   it("an empty order ref still groups, labelled 'Order'", () => {
     const [ev] = groupTickets([t({ orderRef: "" })]);
     expect(ev.orders[0].label).toBe("Order");

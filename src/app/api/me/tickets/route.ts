@@ -49,7 +49,10 @@ export interface AccountTicket {
   canGiveBack: boolean;
   /** When sharing closes (Unix seconds), from shareCutoffAt(eventDate). */
   shareClosesAt: number | null;
-  /** The order's reference (enrollments.enrollment_ref); "" if somehow missing. */
+  /**
+   * The order's reference (enrollments.enrollment_ref), on the order's own rows only.
+   * "" on a seat held from someone else's order: a holder never receives it.
+   */
   orderRef: string;
   /** The event's image (intakes.hero_image_url), or null. */
   eventImageUrl: string | null;
@@ -205,7 +208,9 @@ export async function GET(): Promise<NextResponse> {
         // profile is deleted, so the flag does too.
         canGiveBack: role === "holder" && movable && !!leaderId && emails.has(leaderId),
         shareClosesAt,
-        orderRef: r.enrollments?.enrollment_ref ?? "",
+        // The order reference opens that order's details elsewhere, so only the
+        // order's own buyer gets it. A seat held from someone else's order never does.
+        orderRef: role === "leader" ? (r.enrollments?.enrollment_ref ?? "") : "",
         eventImageUrl: r.intakes?.hero_image_url ?? null,
       };
     })
