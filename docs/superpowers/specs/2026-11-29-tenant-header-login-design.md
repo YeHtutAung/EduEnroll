@@ -26,13 +26,13 @@ eventickat.com (looked at 2026-11-29, signed out only): every page carries the s
 
 ### 2. Which tenants (server)
 
-The layout already reads the tenant by subdomain. It also asks:
+The layout already reads the tenant by subdomain (`name, logo_url, org_type`); it adds `id` to that select. It then asks:
 
 ```sql
-select 1 from intakes where tenant_id = $tenant and ticket_protection = true limit 1
+select 1 from intakes where tenant_id = $tenant_id and ticket_protection = true limit 1
 ```
 
-through the admin client, and passes `showAccount: boolean` to the control. A read error or no tenant → `false`: the header stays as it is today and `/account` still works by URL. This is a separate query, like the GTM read, so a failure can't break the header.
+through the admin client (as the GTM read and `tenantHasLiveProtectedEvent` already do), and passes `showAccount: boolean` to the control. A read error or no tenant → `false`: the header stays as it is today and `/account` still works by URL. This is a separate query, like the GTM read, so a failure can't break the header.
 
 ### 3. The header control (client)
 
@@ -53,18 +53,22 @@ Text is bilingual like the rest of the buyer pages (`Log in / အကောင့
 
 ### 4. The log-in pop-up
 
-A modal dialog (`role="dialog"`, `aria-modal`, focus moved in and returned on close, Esc and the close button dismiss it) that renders the **existing** sign-in flow: `AccountSignIn` gains a `mode: "page" | "dialog"` prop (default `"page"`, so `/account` is unchanged).
+**One dialog per page, shared through a provider.** A client `AccountDialogProvider` (`src/components/tenant/AccountDialog.tsx`) wraps the layout's `<main>` on every tenant host, whether or not `showAccount` is true (so a protected event's gate can still open it if the protection read failed). It owns the single dialog and exposes `useAccountDialog(): { open(): void } | null`. The header control and the gate cards both call `open()`. Outside the provider the hook returns `null`, and callers fall back to their link.
+
+The dialog is a modal (`role="dialog"`, `aria-modal`, focus moved in and returned on close) that renders the **existing** sign-in flow: `AccountSignIn` gains a `mode: "page" | "dialog"` prop (default `"page"`, so `/account` is unchanged). **The `AccountSignIn` instance is mounted when the dialog opens and unmounted when it closes**, so each open boots fresh (its `bootOnce` and other refs are per instance).
 
 In dialog mode:
 - the flow and its text are the same as `/account`: email → 6-digit code, or **Continue with Google**; the in-app-browser note for Google stays;
-- `next` is the current page (path + query, through `safeNext()`), not `?next=` from the URL;
-- when the flow reaches **signed in**, the dialog **reloads the current page** instead of `router.replace(next)`. A full reload lets the header and the protected-event gate re-check the session the normal way, and keeps the rule that a sign-in never carries state across a soft navigation;
-- **Google** leaves the page and returns through `/auth/callback` with `next` = the current page (existing code, `googleRedirectTo(origin, next)`), so the buyer comes back to where they were;
+- the boot step **does not read the host page's URL**: no `?next=`, no `?notice=`, and no URL rewrite. It always starts with the profile load (`initialAccount(null)`);
+- `next` (used only for Google) is the current page, path + query, through `safeNext()`;
+- **reload on reaching the signed-in state.** Dialog mode gets an `onSignedIn` callback, and the component calls it whenever its state becomes `signedIn`, by any path, including a 200 on the profile load when the dialog opens. The callback reloads the current page (`window.location.reload()`). This doesn't hang off the `goNext` effect, which `signedIn()` emits only when `next !== "/account"` (`accountFlow.ts:116-121`), so a reload still happens on `/account` itself or when `safeNext()` falls back. In dialog mode the `goNext` effect is ignored. A full reload lets the header and the gate re-check the session the normal way, and nothing carries across a soft navigation;
+- **closing while busy.** Esc and the close button are disabled from the moment a code is submitted until the flow settles (signed in, an error notice, or back to the email step), so the profile POST that creates a first-time buyer's profile can't be cut off by an unmount. If the dialog closes at any point after a code was verified (a session may exist), closing reloads the page instead of just hiding the dialog;
+- **Google** leaves the page and returns through `/auth/callback` with `next` = the current page (existing `googleRedirectTo(origin, next)`), so on success the buyer comes back to where they were. **Known limitation, unchanged:** every failure or retry path in `/auth/callback` redirects to `/account?notice=…` without `next` (`route.ts:44`), so after a Google failure the buyer finishes on `/account` and has to go back to the event page themselves. Carrying `next` through those notices is a separate change;
 - if the profile load on open answers 403 (staff), the dialog shows the existing staff screen and its existing rules (a password session is never signed out from here).
 
 ### 5. Buying a protected event
 
-`ProtectedGate`'s **signed-out** card ("Sign in to continue") gets an optional `onSignIn` handler. The form and checkout pages pass one that opens the same pop-up; the card keeps its `href` to `/account?next=…` as the fallback (no JavaScript, or the dialog failed to load). After signing in, the reload shows the form with the account email filled in and read-only (existing behaviour).
+`ProtectedGate`'s **signed-out** card ("Sign in to continue") gets an optional `onSignIn` handler. The three pages that render the gate pass `useAccountDialog()?.open`: `src/app/(public)/enroll/form/page.tsx`, `src/app/(public)/enroll/[slug]/checkout/page.tsx` and `src/app/(public)/enroll/[slug]/checkout/new/page.tsx`. When a handler is given, the card's link calls `preventDefault()` and opens the dialog. When it isn't (no provider), the link works as today. The card always keeps its `href` to `/account?next=…`, so it still works without JavaScript. After signing in, the reload shows the form with the account email filled in and read-only (existing behaviour).
 
 ### 6. Security notes
 
@@ -77,10 +81,22 @@ In dialog mode:
 - Protection read fails → no control (header as today).
 - Profile read fails → **Log in** button; the pop-up's own load step shows "Something went wrong / try again" as `/account` does.
 - Dialog chunk fails to load → the gate's link still goes to `/account?next=…`.
+- Protection read fails on a protected event's page → no header control, but the provider is still mounted, so the gate card still opens the dialog.
 
 ## Testing
 
-- **Unit (vitest, node):** the control's state from each profile answer (200, 401, 403, 503, network error); `showAccount` false renders nothing; the layout's protection check maps rows / no rows / error to true / false / false; `AccountSignIn` dialog mode reloads on signed-in instead of navigating and uses the current page as `next`; the gate card calls `onSignIn` when given and keeps its `href`.
+- **Unit (vitest, node):**
+  - the control's state from each profile answer (200, 401, 403, 503, network error), and `showAccount` false renders nothing;
+  - the layout's protection check maps rows / no rows / error to true / false / false;
+  - in dialog mode, `AccountSignIn`:
+    - calls `onSignedIn` on reaching `signedIn` by each path (code then profile POST, and the profile load on open), including when the current page is `/account`;
+    - ignores `goNext`;
+    - never reads or rewrites the host URL;
+    - blocks dismissal while a code or profile request is in flight;
+    - reloads on close after a verify;
+  - a second open boots fresh;
+  - the gate card calls `onSignIn` (with `preventDefault`) when given, falls back to the link when not, and keeps its `href`;
+  - `useAccountDialog()` returns `null` outside the provider.
 - **Unchanged:** existing `/account`, `accountFlow`, gate and checkout tests still pass.
 - **Staging (owner, Brave `plan-2026`):** signed out → header shows Log in; sign in with a code in the pop-up → page stays, header shows My tickets; My tickets opens the list; Log out → Log in again; Google from the pop-up returns to the event page; the Brave admin window shows no control; a tenant with no protected event (e.g. `tmf`) shows no change.
 
