@@ -89,7 +89,7 @@ export function AccountMenuView({
         onClick={onToggle}
         className="h-8 w-8 rounded-full bg-[#1a6b3c]/10 text-sm font-semibold text-[#1a6b3c]"
       >
-        {state.email.charAt(0).toUpperCase()}
+        {state.email.charAt(0).toUpperCase() || "?"}
       </button>
       {open && (
         <div role="menu" className="absolute right-0 top-full z-40 mt-2 w-64 rounded-xl border border-gray-200 bg-white p-3 shadow-lg">

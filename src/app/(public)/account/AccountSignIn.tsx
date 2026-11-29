@@ -42,7 +42,7 @@ const COPY = {
   codeHeading: "Enter the code",
   codeSentTo: "We sent a 6-digit code to",
   codeLabel: "6-digit code",
-  verify: "Sign in",
+  verify: "Log in",
   useAnotherEmail: "Use another email",
   resend: "Resend code",
   signedInAs: "Signed in as",
@@ -55,7 +55,7 @@ const COPY = {
   continueWithGoogle: "Continue with Google",
   openingGoogle: "Opening Google…",
   or: "or",
-  inAppBrowser: "Google sign-in doesn't work inside this app. Open this page in Chrome or Safari, or use an email code.",
+  inAppBrowser: "Google log-in doesn't work inside this app. Open this page in Chrome or Safari, or use an email code.",
   copyLink: "Copy link",
   linkCopied: "Link copied",
   myTickets: "My tickets",
@@ -73,14 +73,14 @@ const NOTICES: Record<Notice, { text: string; tone: "error" | "info" }> = {
     tone: "error",
     text: "This address belongs to a staff account. Use a different email to buy tickets.",
   },
-  deletion: { tone: "error", text: "This account is being deleted, so it can't be used to sign in." },
-  expired: { tone: "error", text: "Your sign-in expired. Sign in again." },
-  accountReady: { tone: "info", text: "Your account is ready. Sign in once more to continue." },
+  deletion: { tone: "error", text: "This account is being deleted, so it can't be used to log in." },
+  expired: { tone: "error", text: "Your log-in expired. Log in again." },
+  accountReady: { tone: "info", text: "Your account is ready. Log in once more to continue." },
   googleFailed: {
     tone: "error",
-    text: "We couldn't sign you in with Google. Try again, or use an email code.",
+    text: "We couldn't log you in with Google. Try again, or use an email code.",
   },
-  generic: { tone: "error", text: "We couldn't sign you in. Try again." },
+  generic: { tone: "error", text: "We couldn't log you in. Try again." },
 };
 
 // ─── Presentational view (static-rendered in tests) ─────────────────────────
@@ -100,7 +100,10 @@ export interface AccountViewProps {
   inAppBrowser: boolean;
   /** Copy link just succeeded. */
   linkCopied: boolean;
-  /** The "Your account" page heading; off in the pop-up, where the step's own title shows. Default true. */
+  /**
+   * The "Your account" page heading; off in the pop-up, where the step's own
+   * title shows, and on the email step, whose card's "Log in" is the title. Default true.
+   */
   showPageHeading?: boolean;
 }
 
@@ -177,9 +180,9 @@ function GoogleSignIn(props: AccountViewProps & { state: Extract<AccountState, {
         </button>
       )}
       <div className="my-4 flex items-center gap-3 text-xs text-gray-400">
-        <span className="h-px flex-1 bg-gray-200" />
+        <div className="h-px flex-1 bg-gray-200" aria-hidden="true" />
         {COPY.or}
-        <span className="h-px flex-1 bg-gray-200" />
+        <div className="h-px flex-1 bg-gray-200" aria-hidden="true" />
       </div>
     </div>
   );
@@ -370,7 +373,7 @@ function Body(props: AccountViewProps) {
 export function AccountView({ showPageHeading = true, ...props }: AccountViewProps) {
   return (
     <div className="mx-auto max-w-md">
-      {showPageHeading && (
+      {showPageHeading && props.state.step !== "email" && (
         <div className="mb-8 text-center">
           <h1 className="text-2xl font-bold text-gray-900">{COPY.heading}</h1>
         </div>

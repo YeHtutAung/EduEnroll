@@ -45,6 +45,14 @@ describe("groupTickets", () => {
     const [ev] = groupTickets([t({ orderRef: "" })]);
     expect(ev.orders[0].label).toBe("Order");
   });
+
+  it("rows with an empty order ref are each their own order", () => {
+    const [ev] = groupTickets([t({ id: "x1", orderRef: "", seatNo: 1 }), t({ id: "x2", orderRef: "", seatNo: 1 })]);
+    expect(ev.orders).toHaveLength(2);
+    expect(ev.orders.map((o) => o.label)).toEqual(["Order", "Order"]);
+    expect(ev.orders.map((o) => o.rows.map((r) => r.ticket.id))).toEqual([["x1"], ["x2"]]);
+    expect(ev.orders.map((o) => o.count)).toEqual([1, 1]);
+  });
 });
 
 describe("ticketChip (first match wins)", () => {

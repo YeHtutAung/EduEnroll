@@ -34,8 +34,8 @@ import {
 const COPY = {
   heading: "My ticket",
   loading: "Loading your ticket…",
-  signInPrompt: "Sign in to see your ticket.",
-  signIn: "Sign in",
+  signInPrompt: "Log in to see your ticket.",
+  signIn: "Log in",
   notAvailable: "This ticket isn't available on this account.",
   withSomeoneElse: "This seat is with someone else now.",
   error: "We couldn't load your ticket. Check your connection and try again.",

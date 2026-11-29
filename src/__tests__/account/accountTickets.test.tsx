@@ -81,11 +81,11 @@ describe("TicketListView (layout 3A)", () => {
     expect(html).not.toMatch(LOG_OUT);
   });
 
-  it("error: Try again, no Log out", () => {
+  it("error: Try again, and Log out so a signed-in buyer can still leave", () => {
     const html = renderList({ kind: "error" });
     expect(html).toContain("Try again");
     expect(html).toContain('role="alert"');
-    expect(html).not.toMatch(LOG_OUT);
+    expect(html).toMatch(LOG_OUT);
     expect(html).not.toContain(ACCOUNT_LINK);
     expect(html).not.toMatch(MYANMAR);
   });
@@ -256,8 +256,11 @@ describe("LiveTicketView", () => {
     expect(html).not.toMatch(MYANMAR);
   });
 
-  it("signed out: Sign in, with next set to this ticket", () => {
+  it("signed out: Log in, with next set to this ticket", () => {
     const html = renderLive({ kind: "signedOut" });
+    expect(html).toContain("Log in to see your ticket.");
+    expect(html).toContain(">Log in</a>");
+    expect(html).not.toContain("Sign in");
     expect(html).toContain(`href="/account?next=%2Faccount%2Ftickets%2F${ID}"`);
   });
 

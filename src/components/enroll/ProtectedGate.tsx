@@ -8,7 +8,7 @@ import { STAFF_MESSAGE } from "@/lib/enrollment/protectedGate";
 // renders the same under renderToStaticMarkup as in the browser.
 //
 // - open / signedIn: the children, untouched.
-// - signedOut: "Sign in to continue" and a link to /account?next=<this page>.
+// - signedOut: "Log in to continue" and a link to /account?next=<this page>.
 //   With onSignIn, a click opens the header's log-in pop-up instead; the link
 //   stays as the fallback.
 // - staff: the staff message the server answers with.
@@ -45,16 +45,16 @@ export default function ProtectedGate({
   if (state === "signedOut") {
     return (
       <div data-protected-gate="signedOut" className="mx-auto max-w-md rounded-xl border border-gray-200 bg-white p-6 text-center">
-        <h2 className="text-lg font-semibold text-gray-900">Sign in to continue</h2>
+        <h2 className="text-lg font-semibold text-gray-900">Log in to continue</h2>
         <p className="mt-3 text-sm text-gray-600">
-          Tickets for this event belong to your account. Sign in with your email to buy them.
+          Tickets for this event belong to your account. Log in with your email to buy them.
         </p>
         <a
           href={next}
           onClick={signInClickHandler(onSignIn)}
           className="mt-5 inline-block rounded-lg bg-gray-900 px-5 py-2.5 text-sm font-semibold text-white hover:opacity-90"
         >
-          Sign in
+          Log in
         </a>
       </div>
     );

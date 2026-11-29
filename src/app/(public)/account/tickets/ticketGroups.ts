@@ -43,7 +43,8 @@ export interface EventGroup {
 
 export function groupTickets(tickets: AccountTicket[]): EventGroup[] {
   const events = new Map<string, EventGroup>();
-  const orderRows = new Map<string, AccountTicket[]>();
+  const orderByKey = new Map<string, OrderGroup>();
+  const orderRows = new Map<OrderGroup, AccountTicket[]>();
   for (const t of tickets) {
     let ev = events.get(t.eventId);
     if (!ev) {
@@ -53,18 +54,20 @@ export function groupTickets(tickets: AccountTicket[]): EventGroup[] {
       };
       events.set(t.eventId, ev);
     }
-    const key = `${t.eventId}\u0000${t.orderRef}`;
-    let rows = orderRows.get(key);
-    if (!rows) {
-      rows = [];
-      orderRows.set(key, rows);
-      ev.orders.push({ orderRef: t.orderRef, label: t.orderRef ? `Order ${t.orderRef}` : "Order", count: 0, rows: [] });
+    // A row without an order ref is its own order: keyed on the ticket id.
+    const key = t.orderRef ? `${t.eventId}\u0000ref\u0000${t.orderRef}` : `${t.eventId}\u0000id\u0000${t.id}`;
+    let order = orderByKey.get(key);
+    if (!order) {
+      order = { orderRef: t.orderRef, label: t.orderRef ? `Order ${t.orderRef}` : "Order", count: 0, rows: [] };
+      orderByKey.set(key, order);
+      orderRows.set(order, []);
+      ev.orders.push(order);
     }
-    rows.push(t);
+    orderRows.get(order)!.push(t);
   }
   for (const ev of events.values()) {
     for (const o of ev.orders) {
-      const rows = orderRows.get(`${ev.eventId}\u0000${o.orderRef}`) ?? [];
+      const rows = orderRows.get(o) ?? [];
       o.count = rows.length;
       o.rows = rows.map((t) => {
         const total = rows.filter((r) => r.role === "leader" && r.tier === t.tier).length;

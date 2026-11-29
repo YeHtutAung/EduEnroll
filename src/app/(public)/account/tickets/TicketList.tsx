@@ -93,7 +93,7 @@ function EventCard({ group }: { group: EventGroup }) {
         </div>
       </div>
       {group.orders.map((o) => (
-        <div key={o.orderRef}>
+        <div key={o.orderRef || o.rows[0]?.ticket.id}>
           <p className="px-4 pt-3 text-xs text-gray-500">
             {o.label} · {o.count} {o.count === 1 ? "ticket" : "tickets"}
           </p>
@@ -190,7 +190,7 @@ export function TicketListView({
         <h1 className="text-2xl font-bold text-gray-900">{COPY.heading}</h1>
       </div>
       <Body state={state} onRetry={onRetry} onLogIn={onLogIn} />
-      {state.kind === "list" ? (
+      {state.kind === "list" || state.kind === "error" ? (
         <p className="mt-6 text-center">
           <button type="button" onClick={onLogOut} className={linkClass}>
             {COPY.logOut}

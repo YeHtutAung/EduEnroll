@@ -56,9 +56,9 @@ describe("ClaimSeatView", () => {
 
   it("signIn links to /account?next=%2Ft%2Fclaim", () => {
     const html = render({ kind: "signIn" });
-    expect(html).toContain("Sign in to claim this seat");
+    expect(html).toContain("Log in to claim this seat");
     expect(html).toContain('href="/account?next=%2Ft%2Fclaim"');
-    expect(html).toContain("Sign in with the email you want this seat on.");
+    expect(html).toContain("Log in with the email you want this seat on.");
   });
 
   it("gone reads naturally for a friend and for the leader opening their own link", () => {

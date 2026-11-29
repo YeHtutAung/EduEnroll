@@ -96,7 +96,10 @@ describe("ProtectedGate", () => {
 
   it("a protected intake without a session shows the sign-in button with the right next", () => {
     const html = renderToStaticMarkup(<ProtectedGate state="signedOut" next={next}>{form}</ProtectedGate>);
-    expect(html).toContain("Sign in to continue");
+    expect(html).toContain("Log in to continue");
+    expect(html).toContain("Tickets for this event belong to your account. Log in with your email to buy them.");
+    expect(html).toMatch(/>Log in<\/a>/);
+    expect(html).not.toContain("Sign in");
     expect(html).toContain(`href="/account?next=%2Fenroll%2Fform%3Fslug%3Dsky%26class_id%3Dc1"`);
     // No field before sign-in.
     expect(html).not.toContain("the-form");
@@ -132,7 +135,7 @@ describe("ProtectedGate", () => {
     expect(input).toContain('readonly=""');
     expect(html).toContain("Tickets are sent to your account.");
     expect(html).not.toMatch(MYANMAR);
-    expect(html).not.toContain("Sign in to continue");
+    expect(html).not.toContain("Log in to continue");
   });
 
   it("an unprotected intake renders exactly as before", () => {

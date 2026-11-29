@@ -80,7 +80,7 @@ function noStore(res: NextResponse): NextResponse {
   return res;
 }
 
-const unavailable = () => noStore(buyerError(503, "SERVER", "Please try again."));
+const unavailable = () => noStore(buyerError(503, "SERVER", "Try again."));
 
 export async function GET(): Promise<NextResponse> {
   const ctx = await requireBuyer();

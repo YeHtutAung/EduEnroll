@@ -50,7 +50,7 @@ describe("AccountView", () => {
     expect(html).toContain('placeholder="name@example.com"');
     expect(html).toContain("Email me a code");
     const google = html.indexOf("Continue with Google");
-    const or = html.indexOf("></span>or<span");
+    const or = html.indexOf("></div>or<div");
     const send = html.indexOf("Email me a code");
     expect(google).toBeGreaterThan(-1);
     expect(or).toBeGreaterThan(google);
@@ -60,10 +60,23 @@ describe("AccountView", () => {
     expect(html).not.toMatch(MYANMAR);
   });
 
-  it("the page heading is Your account; only the email step is titled Log in", () => {
+  it("the or divider's side lines are block-level divs, so they get height", () => {
+    const html = render({ step: "email", email: "", busy: false, notice: null });
+    const lines = html.match(/<(?:div|span)[^>]*class="h-px flex-1 bg-gray-200"[^>]*><\/(?:div|span)>/g) ?? [];
+    expect(lines).toHaveLength(2);
+    for (const line of lines) expect(line.startsWith("<div")).toBe(true);
+    expect(html).not.toMatch(/<span[^>]*class="[^"]*h-px/);
+  });
+
+  it("the email step has no Your account page heading: its card's Log in is the title", () => {
     const email = render({ step: "email", email: "", busy: false, notice: null });
-    expect(email).toMatch(/<h1[^>]*>Your account<\/h1>/);
+    expect(email).not.toContain("Your account");
+    expect(email).not.toContain("<h1");
+    expect(email).toMatch(/<h2[^>]*>Log in<\/h2>/);
     expect(email).not.toContain("My account");
+  });
+
+  it("the page heading is Your account on every other step", () => {
     for (const state of [
       { step: "code", email: "a@b.co", busy: false, notice: null },
       { step: "staffSession", canSignOut: true, busy: false },
@@ -83,7 +96,6 @@ describe("AccountView", () => {
     expect(popup).not.toContain("Your account");
     expect(popup).not.toContain("<h1");
     expect(popup).toMatch(/<h2[^>]*>Log in<\/h2>/);
-    expect(render(email)).toContain("Your account");
   });
 
   it("AccountSignIn hides the page heading in dialog mode (source)", () => {
@@ -193,9 +205,9 @@ describe("AccountView", () => {
     expect(html).toContain("Use another email");
   });
 
-  it("the account-ready notice asks to sign in once more, English only", () => {
+  it("the account-ready notice asks to log in once more, English only", () => {
     const html = render({ step: "email", email: "a@b.co", busy: false, notice: "accountReady" });
-    expect(html).toContain("Your account is ready. Sign in once more to continue.");
+    expect(html).toContain("Your account is ready. Log in once more to continue.");
     expect(html).not.toMatch(MYANMAR);
   });
 
@@ -336,7 +348,7 @@ describe("AccountView — Continue with Google", () => {
     const html = render(email, isInAppBrowser(MESSENGER));
     expect(html).not.toContain("Continue with Google");
     expect(html).toContain(
-      "Google sign-in doesn&#x27;t work inside this app. Open this page in Chrome or Safari, or use an email code.",
+      "Google log-in doesn&#x27;t work inside this app. Open this page in Chrome or Safari, or use an email code.",
     );
     expect(html).toMatch(/<button[^>]*>[^]*Copy link/);
     expect(html).not.toMatch(MYANMAR);
@@ -359,7 +371,7 @@ describe("AccountView — Continue with Google", () => {
 
   it("the google_failed notice, English only", () => {
     const html = render({ step: "email", email: "", busy: false, notice: "googleFailed" });
-    expect(html).toContain("We couldn&#x27;t sign you in with Google");
+    expect(html).toContain("We couldn&#x27;t log you in with Google");
     expect(html).toContain('role="alert"');
     expect(html).not.toMatch(MYANMAR);
   });

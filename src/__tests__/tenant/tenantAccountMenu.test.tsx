@@ -33,6 +33,10 @@ describe("AccountMenuView", () => {
     expect(render({ kind: "signedIn", email: "a@b.co" }, true)).not.toMatch(MYANMAR);
   });
 
+  it("an empty email still shows an initial: ?", () => {
+    expect(render({ kind: "signedIn", email: "" })).toMatch(/aria-label="Account"[^>]*>\?<\/button>/);
+  });
+
   it("the header Log in aims at My tickets (source)", () => {
     const src = readFileSync(path.join(process.cwd(), "src/components/tenant/TenantAccountMenu.tsx"), "utf8");
     expect(src).toContain('dialog.open({ after: "tickets" })');
