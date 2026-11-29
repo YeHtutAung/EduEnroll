@@ -64,8 +64,12 @@
 
   - In the mapping add `orderRef: r.enrollments?.enrollment_ref ?? ""` and `eventImageUrl: r.intakes?.hero_image_url ?? null`.
   - In the sort, add `a.orderRef.localeCompare(b.orderRef) ||` right after the `eventId` comparison, so a sorted list keeps each order's rows together.
-- [ ] **Step 4: Run it and expect PASS.** Run `npx vitest run src/__tests__/api/me`, then `npx tsc --noEmit`. Fix any test fixture that builds an `AccountTicket` by hand: give it `orderRef` and `eventImageUrl`.
-- [ ] **Step 5: Commit** `feat(tickets): order number and event image on account tickets`.
+- [ ] **Step 4: Update the existing fixtures.** These three break once the fields exist:
+  - `src/__tests__/api/me/tickets.test.ts`: the exact-shape `toEqual` near line 145 gets `orderRef: "", eventImageUrl: null`, because the `row()` fixture near lines 71-72 has no `enrollment_ref` or `hero_image_url`. Leave that fixture as it is.
+  - `src/__tests__/account/accountTickets.test.tsx`: the typed `AccountTicket` fixture near line 29 gets `orderRef: "LM-1", eventImageUrl: null`.
+  - `src/__tests__/account/SeatSharing.test.tsx`: the typed fixture near line 25 gets the same two fields.
+- [ ] **Step 5: Run it and expect PASS.** Run `npx vitest run src/__tests__/api/me src/__tests__/account`, then `npx tsc --noEmit` (exit 0).
+- [ ] **Step 6: Commit** `feat(tickets): order number and event image on account tickets`.
 
 ---
 
@@ -143,7 +147,6 @@ describe("ticketChip (first match wins)", () => {
 
 ```ts
 import type { AccountTicket } from "@/app/api/me/tickets/route";
-import { eventDateLabel } from "./TicketList";
 
 // ─── My tickets, layout 3A (spec 2026-11-29 buyer UI §6) ────────────────────
 // Event → order → ticket rows. Seat numbers restart per tier (class) inside an
@@ -203,7 +206,9 @@ export function groupTickets(tickets: AccountTicket[]): EventGroup[] {
 }
 ```
 
-- [ ] **Step 4: Run it and expect PASS.**
+**No circular import:** move `MONTHS`, `formatDay` and `eventDateLabel` verbatim from `TicketList.tsx` into `ticketGroups.ts` (exported). In `TicketList.tsx`, replace them with `export { eventDateLabel } from "./ticketGroups";` so `LiveTicket.tsx` and `ClaimSeat.tsx` keep importing it from `TicketList`. `ticketGroups.ts` must import nothing from `TicketList` or any React or client module.
+
+- [ ] **Step 4: Run it and expect PASS.** Also run `npx vitest run src/__tests__/account` and `npx tsc --noEmit`.
 - [ ] **Step 5: Commit** `feat(tickets): group account tickets by event and order, with status chips`.
 
 ---
@@ -332,7 +337,7 @@ export function groupTickets(tickets: AccountTicket[]): EventGroup[] {
       with a 16 px inline-SVG ticket icon;
     - then the menu toggle, a round button `h-8 w-8 rounded-full bg-[#1a6b3c]/10 text-sm font-semibold text-[#1a6b3c]`, showing `state.email.charAt(0).toUpperCase()`, keeping `aria-haspopup`, `aria-expanded` and `aria-label="Account"`.
     - The menu itself is unchanged apart from the copy.
-  - **`logIn`:** `dialog ? dialog.open({ after: "tickets" }) : window.location.assign(accountSignInHref(...))`.
+  - **`logIn`:** `dialog ? dialog.open({ after: "tickets" }) : window.location.assign("/account?next=%2Faccount%2Ftickets")`. The header always aims at My tickets (spec §5). Remove the now-unused `accountSignInHref` import if nothing else uses it.
   - **Remove** the "NEEDS NATIVE REVIEW" comment.
 - [ ] **Step 4: Run and expect PASS.**
 - [ ] **Step 5: Commit** `feat(tenant): header Log in pill and My tickets with account initial`.
@@ -344,7 +349,8 @@ export function groupTickets(tickets: AccountTicket[]): EventGroup[] {
 **Files:** modify `src/app/(public)/account/AccountSignIn.tsx`; test `src/__tests__/account/AccountSignIn.test.tsx`.
 
 - [ ] **Step 1: Update the tests.**
-  - **Every** `render(state)` in this file must produce no Myanmar character. Replace each `expect(html).toMatch(MYANMAR)` with `.not.toMatch(MYANMAR)`. Also change any source test that requires "native review" to require its absence.
+  - **Every** `render(state)` in this file must produce no Myanmar character. Replace each `expect(html).toMatch(MYANMAR)` with `.not.toMatch(MYANMAR)`. **Delete** the assertions on literal Myanmar strings (around lines 49, 70, 78, 86, 97, 99, 114 and 122). Also change any source test that requires "native review" to require its absence.
+  - The `Log in` heading appears **only** on the email step. The code step, the staff screen and the signed-in screen don't contain `Log in` as a heading.
   - The email step renders:
     - the heading `Log in`;
     - `See and manage your tickets.`;
@@ -357,8 +363,8 @@ export function groupTickets(tickets: AccountTicket[]): EventGroup[] {
   - **`COPY`:** every `{ en, mm }` becomes a plain string. `Text` and `Inline` uses become the string; `BusyLabel` takes a string.
   - **Delete** the `font-myanmar` spans.
   - **New copy:**
-    - page heading "Log in" with subtitle "See and manage your tickets." (replacing "My account" and its Myanmar);
-    - the email step's own heading and help line are removed (the page heading carries them);
+    - **the email step's** card heading becomes "Log in" with the subtitle "See and manage your tickets." (replacing "Sign in with your email" and its help line);
+    - `AccountView`'s page-level heading, which renders above every step, becomes "Your account" with no subtitle, so the code, staff and signed-in steps aren't titled "Log in". In the pop-up, the email step's own "Log in" is the visible title;
     - field label "Email";
     - placeholder `name@example.com`;
     - button "Email me a code" (busy "Sending…");
@@ -391,9 +397,10 @@ export function groupTickets(tickets: AccountTicket[]): EventGroup[] {
     - `View ticket` links to `/account/tickets/<id>`.
   - A `sharedWith` row has no `View ticket` link.
   - When the event has an image, an `<img` with its URL appears.
-  - A `Log out` button is present, and no `href="/account"` link.
+  - A `Log out` button is present in the `list` state, including an empty list, and absent in the signed-out, loading and error states. There is no `href="/account"` link in any state.
   - No Myanmar characters appear.
   - The signed-out state renders a `Log in` button.
+  - The existing `renderList` helper (around line 52, `state` and `onRetry` only) still compiles. The new props are optional.
   - Update or remove assertions on the old `groupByEvent` and the old copy.
 - [ ] **Step 2: Run and expect FAIL.**
 - [ ] **Step 3: Implement.**
@@ -403,13 +410,13 @@ export function groupTickets(tickets: AccountTicket[]): EventGroup[] {
     - delete `groupByEvent` and `EventGroup` (replaced by `groupTickets`);
     - keep `Card`, `primaryButton`, `linkClass`, `signInHref`, `eventDateLabel` and `readTicketList`.
   - **List.** Under the heading, render each event as `Card`-like markup with `overflow-hidden p-0`:
-    - **head:** `flex gap-3 border-b p-4`. A 56 px rounded thumbnail: `<img src={imageUrl} alt="" className="h-14 w-14 rounded-lg object-cover" />`, or a `bg-gray-100` block when there's no image. Then the name (`font-semibold`) and dates (`text-sm text-gray-500`).
+    - **head:** `flex gap-3 border-b p-4`. A 56 px rounded thumbnail: `<img src={imageUrl} alt="" className="h-14 w-14 rounded-lg object-cover" />`, preceded by `{/* eslint-disable-next-line @next/next/no-img-element */}` as in `LiveTicket.tsx`. When there's no image, a `bg-gray-100` block. Then the name (`font-semibold`) and dates (`text-sm text-gray-500`).
     - **each order:** a muted `px-4 pt-3 text-xs text-gray-500` line, `{label} · {count} ticket` (plural "tickets" when count ≠ 1).
     - **each row:** an `li` with `flex items-center justify-between gap-3 border-t px-4 py-3`.
       - left: the tier (`font-medium`), the seat line (`text-xs text-gray-500`), and the attendee name if any;
       - right: the chip `rounded-full px-2.5 py-0.5 text-xs font-medium` with tone classes `success: bg-green-50 text-green-800`, `warning: bg-amber-50 text-amber-800`, `accent: bg-blue-50 text-blue-800`, `neutral: bg-gray-100 text-gray-700`;
       - then, when `chip.canView`, `<a href={`/account/tickets/${encodeURIComponent(id)}`} className="rounded-lg border border-gray-300 px-3 py-1.5 text-sm font-medium hover:bg-gray-50">View ticket</a>`.
-  - **Footer:** replace the "My account" link with a **Log out** text button (`linkClass` styling). It runs `await signOutLocal(createClient(), document)` and then `window.location.assign("/account")`. Give `TicketListView` an `onLogOut` prop; the default export wires it.
+  - **Footer:** remove the "My account" link. In the **`list` state only** (an empty list included), render a **Log out** text button below the list, styled with `linkClass`. It runs `await signOutLocal(createClient(), document)` and then `window.location.assign("/account")`. Give `TicketListView` **optional** `onLogOut?: () => void` and `onLogIn?: () => void` props, which the default export wires.
   - **Signed-out state:**
     - a **Log in** button;
     - in the default export, `const dialog = useAccountDialog()`. The button calls `dialog?.open({ after: "tickets" })` when a provider exists, else navigates to `signInHref("/account/tickets")`.
@@ -426,8 +433,15 @@ export function groupTickets(tickets: AccountTicket[]): EventGroup[] {
 - `src/app/(public)/account/tickets/[id]/SeatSharing.tsx`
 - `src/app/(public)/t/claim/ClaimSeat.tsx`
 - `src/components/enroll/ProtectedGate.tsx`
+- `src/components/enroll/OpenMyTickets.tsx`: the "Open My Tickets" box on the order success and payment pages. It's part of the buyer account entry, so it goes English only too.
 - the last uses of `Text`, `Inline` and `Bilingual` from `TicketList.tsx`
-- tests: `SeatSharing.test.tsx`, `ClaimSeat.test.tsx`, `src/__tests__/account/*` for `LiveTicket`, `protectedGate.test.tsx`, `claimFlow.test.ts`
+- tests:
+  - `src/__tests__/account/SeatSharing.test.tsx`
+  - `src/__tests__/account/ClaimSeat.test.tsx`
+  - `src/__tests__/account/accountTickets.test.tsx`: the `LiveTicket` tests around lines 172-283, with Myanmar checks near 202, 230 and 279. Task 6 also edits this file.
+  - `src/__tests__/enrollment/protectedGate.test.tsx`
+  - `src/__tests__/enrollment/openMyTickets.test.tsx`
+  - `claimFlow.test.ts`
 
 - [ ] **Step 1: Update the tests.** Each view's renders must not match Myanmar. Replace `.toMatch(MYANMAR)` with `.not.toMatch(MYANMAR)`, and update assertions on removed Myanmar strings. Add a source check that none of these four files contains a Myanmar character or `font-myanmar`.
 - [ ] **Step 2: Run and expect FAIL.**

@@ -40,6 +40,7 @@ Files:
 | `src/app/(public)/t/claim/ClaimSeat.tsx` | the claim page |
 | `src/components/tenant/TenantAccountMenu.tsx` | the header control |
 | `src/components/enroll/ProtectedGate.tsx` | the "Sign in to continue" card, the staff message, the "couldn't check" message and the read-only account-email note |
+| `src/components/enroll/OpenMyTickets.tsx` | the "Open My Tickets" box on the order success and payment pages |
 
 Not changed: the event page, tier, form and checkout layouts (apart from §2), `WalkInNotice`, and emails.
 
