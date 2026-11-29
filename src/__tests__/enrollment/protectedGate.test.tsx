@@ -1,10 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 import { submitTrustedOfficialOrder } from "@/lib/enrollment/trustedOfficialCheckout";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import ProtectedGate, { AccountEmailField, signInClickHandler } from "@/components/enroll/ProtectedGate";
-import ProtectedNotice, { PROTECTED_NOTICE_EN, PROTECTED_NOTICE_MM } from "@/components/enroll/ProtectedNotice";
 import {
   accountSignInHref,
   eventIsProtected,
@@ -143,12 +142,17 @@ describe("ProtectedGate", () => {
   });
 });
 
-describe("ProtectedNotice", () => {
-  it("says smartphone required in English and Myanmar", () => {
-    const html = renderToStaticMarkup(<ProtectedNotice />);
-    expect(html).toContain(PROTECTED_NOTICE_EN);
-    expect(html).toContain(PROTECTED_NOTICE_MM);
-    expect(PROTECTED_NOTICE_EN).toBe("Smartphone required. Open your ticket before you arrive.");
+describe("the smartphone notice is gone", () => {
+  it("no source file under src mentions ProtectedNotice", () => {
+    const root = path.join(process.cwd(), "src");
+    const tests = path.join(root, "__tests__");
+    const hits = readdirSync(root, { recursive: true, withFileTypes: true })
+      .filter((d) => d.isFile() && /\.tsx?$/.test(d.name))
+      .map((d) => path.join(d.parentPath, d.name))
+      .filter((f) => !f.startsWith(tests + path.sep))
+      .filter((f) => readFileSync(f, "utf8").includes("ProtectedNotice"))
+      .map((f) => path.relative(root, f));
+    expect(hits).toEqual([]);
   });
 });
 

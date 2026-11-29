@@ -6,7 +6,6 @@ import { EvTrustedOfficialTemplate } from "@/components/enrollment/templates";
 import type { ClassStatus } from "@/types/database";
 import { applyPriorityUnlock, capturePriorityToken, hideLinkOnlyTiers, isLinkOnlyTier, onlyUnlockedLinkTiers } from "@/lib/interest/priorityUnlock";
 import { pushDataLayer, viewItemPayload } from "@/lib/tagManager";
-import ProtectedNotice from "@/components/enroll/ProtectedNotice";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -29,7 +28,7 @@ interface IntakeData {
   year: number;
   status: string;
   priority_open_at?: string | null;
-  /** Account-bound tickets (Task 13): shows the "Smartphone required" notice. */
+  /** Account-bound tickets (Task 13); sent by the API, not read on this page. */
   ticket_protection?: boolean;
 }
 
@@ -187,15 +186,5 @@ export default function TicketsPage() {
     />
   );
 
-  // Account-bound tickets: "Smartphone required" above the tickets. Any other
-  // event renders exactly as before.
-  if (data.intake.ticket_protection !== true) return template;
-  return (
-    <>
-      <div className="px-5 pt-4" style={{ background: "#f7f5ef" }}>
-        <ProtectedNotice className="mx-auto max-w-md" />
-      </div>
-      {template}
-    </>
-  );
+  return template;
 }
