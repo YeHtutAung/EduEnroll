@@ -18,6 +18,7 @@ import { isAccountEmailKey } from "@/lib/enrollment/accountEmail";
 import AttendeeSection, { AttendeeTotals, type AttendeeCardSlot } from "@/components/enrollment/AttendeeSection";
 import ProtectedNotice from "@/components/enroll/ProtectedNotice";
 import ProtectedGate, { AccountEmailField } from "@/components/enroll/ProtectedGate";
+import { useAccountDialog } from "@/components/tenant/AccountDialog";
 import { currentSignInHref, resolveProtectedGate, type GateState } from "@/lib/enrollment/protectedGate";
 import {
   attendeeFieldErrors,
@@ -467,6 +468,8 @@ export default function EnrollmentFormPageWrapper() {
 function EnrollmentFormPage() {
   const searchParams = useSearchParams();
   const router = useRouter();
+  // The header's log-in pop-up; null outside the provider (the link still works).
+  const accountDialog = useAccountDialog();
   const classId = searchParams.get("class_id");
   const slug = searchParams.get("slug");
   // The buyer can still lower it here ("Remove" on a runner card) until the
@@ -906,7 +909,7 @@ function EnrollmentFormPage() {
     return (
       <PageWrapper schoolName={schoolName} primaryColor={primaryColor} logoUrl={logoUrl}>
         <ProtectedNotice className="mx-auto mb-6 max-w-md" />
-        <ProtectedGate state={gate} next={currentSignInHref()} />
+        <ProtectedGate state={gate} next={currentSignInHref()} onSignIn={accountDialog?.open} />
       </PageWrapper>
     );
   }

@@ -11,6 +11,7 @@ import {
 } from "@/lib/enrollment/trustedOfficialCheckout";
 import ProtectedNotice from "@/components/enroll/ProtectedNotice";
 import ProtectedGate from "@/components/enroll/ProtectedGate";
+import { useAccountDialog } from "@/components/tenant/AccountDialog";
 import { currentSignInHref, eventIsProtected, resolveProtectedGate, type GateState } from "@/lib/enrollment/protectedGate";
 
 // Untracked (under checkout/**): creates the order from the stash left by
@@ -30,6 +31,8 @@ function CheckoutNew() {
   const params = useParams<{ slug: string }>();
   const searchParams = useSearchParams();
   const router = useRouter();
+  // The header's log-in pop-up; null outside the provider (the link still works).
+  const accountDialog = useAccountDialog();
   const [error, setError] = useState<string | null>(null);
   const [retrying, setRetrying] = useState(false);
   const [gate, setGate] = useState<GateState>("open");
@@ -93,7 +96,7 @@ function CheckoutNew() {
       <div className="min-h-screen flex flex-col items-center justify-center gap-4 px-5" style={{ background: "#f7f5ef" }}>
         <ProtectedNotice className="w-full max-w-md" />
         <div className="w-full">
-          <ProtectedGate state={gate} next={currentSignInHref()} />
+          <ProtectedGate state={gate} next={currentSignInHref()} onSignIn={accountDialog?.open} />
         </div>
         <a href={`/enroll/${slug}/tickets/`} className="text-[12px] underline" style={{ color: "#b7912b" }}>
           Back to tickets
