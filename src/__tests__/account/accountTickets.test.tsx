@@ -6,7 +6,6 @@ import type { AccountTicket } from "@/app/api/me/tickets/route";
 import {
   TicketListView,
   eventDateLabel,
-  groupByEvent,
   readTicketList,
   signInHref,
   type TicketListState,
@@ -45,101 +44,130 @@ function ticket(over: Partial<AccountTicket> = {}): AccountTicket {
     canShare: false,
     canGiveBack: false,
     shareClosesAt: null,
+    orderRef: "LM-1",
+    eventImageUrl: null,
     ...over,
   };
 }
 
 const renderList = (state: TicketListState) => renderToStaticMarkup(<TicketListView state={state} onRetry={noop} />);
+const LOG_OUT = />Log out<\/button>/;
+const ACCOUNT_LINK = 'href="/account"';
 
-describe("TicketListView", () => {
-  it("loading, in both languages", () => {
+describe("TicketListView (layout 3A)", () => {
+  it("loading: English only, no Log out", () => {
     const html = renderList({ kind: "loading" });
     expect(html).toContain("Loading");
-    expect(html).toMatch(MYANMAR);
+    expect(html).toContain("Your tickets");
+    expect(html).not.toMatch(MYANMAR);
+    expect(html).not.toMatch(LOG_OUT);
+    expect(html).not.toContain(ACCOUNT_LINK);
   });
 
-  it("signed out: a Sign in button back to this page", () => {
+  it("signed out: a Log in link back to this page, no Log out", () => {
     const html = renderList({ kind: "signedOut" });
     expect(html).toContain('href="/account?next=%2Faccount%2Ftickets"');
-    expect(html).toContain("Sign in");
+    expect(html).toContain(">Log in</a>");
+    expect(html).not.toMatch(LOG_OUT);
+    expect(html).not.toContain(ACCOUNT_LINK);
+    expect(html).not.toMatch(MYANMAR);
   });
 
-  it("error: Try again", () => {
+  it("signed out with onLogIn still keeps the link as the no-JS fallback", () => {
+    const html = renderToStaticMarkup(
+      <TicketListView state={{ kind: "signedOut" }} onRetry={noop} onLogIn={noop} onLogOut={noop} />,
+    );
+    expect(html).toContain('href="/account?next=%2Faccount%2Ftickets"');
+    expect(html).not.toMatch(LOG_OUT);
+  });
+
+  it("error: Try again, and Log out so a signed-in buyer can still leave", () => {
     const html = renderList({ kind: "error" });
     expect(html).toContain("Try again");
     expect(html).toContain('role="alert"');
+    expect(html).toMatch(LOG_OUT);
+    expect(html).not.toContain(ACCOUNT_LINK);
+    expect(html).not.toMatch(MYANMAR);
   });
 
-  it("empty: the no-tickets text", () => {
+  it("empty: the no-tickets text and Log out", () => {
     const html = renderList({ kind: "list", tickets: [] });
     expect(html).toContain("No account tickets for this event site.");
-    expect(html).toMatch(MYANMAR);
+    expect(html).toMatch(LOG_OUT);
+    expect(html).not.toContain(ACCOUNT_LINK);
+    expect(html).not.toMatch(MYANMAR);
   });
 
-  it("groups by event, each valid ticket linking to its page", () => {
+  it("two orders of one event: one event card, order lines, seat lines, chips, View ticket", () => {
     const html = renderList({
       kind: "list",
       tickets: [
-        ticket({ id: "a1", seatNo: 1, attendeeName: "Ko Aung" }),
-        ticket({ id: "a2", seatNo: 2, bound: true }),
-        ticket({ id: "b1", eventId: "intake-2", eventName: "Beats Run" }),
+        ticket({ id: "a1", orderRef: "LM-1", attendeeName: "Ko Aung" }),
+        ticket({ id: "b1", orderRef: "LM-2", seatNo: 1 }),
+        ticket({ id: "b2", orderRef: "LM-2", seatNo: 2, linkOpen: true }),
       ],
     });
-    expect(html.match(/<h2[^>]*>/g)).toHaveLength(2);
-    expect(html.indexOf("Sky Festival")).toBeLessThan(html.indexOf("Beats Run"));
-    expect(html).toContain('href="/account/tickets/a1"');
-    expect(html).toContain('href="/account/tickets/a2"');
-    expect(html).toContain('href="/account/tickets/b1"');
-    expect(html).toContain("Ko Aung");
+    expect(html).toContain("Your tickets");
+    expect(html.match(/Sky Festival/g)).toHaveLength(1);
     expect(html).toContain("20 Dec 2026");
-    expect(html).toContain("Phone linked");
-  });
-
-  it("a void ticket shows Cancelled and no link", () => {
-    const html = renderList({ kind: "list", tickets: [ticket({ id: "v1", status: "void", bound: true })] });
-    expect(html).toContain("Cancelled");
-    expect(html).not.toContain("/account/tickets/v1");
+    expect(html).toContain("Order LM-1 · 1 ticket<");
+    expect(html).toContain("Order LM-2 · 2 tickets<");
+    expect(html).toContain("Ticket 1 of 2");
+    expect(html).toContain("Ticket 1 of 1");
+    expect(html).toContain("Ko Aung");
+    expect(html).toContain("Ready");
+    expect(html).toContain("Share link sent");
+    expect(html).toContain("bg-green-50 text-green-800");
+    expect(html).toContain("bg-amber-50 text-amber-800");
+    for (const id of ["a1", "b1", "b2"]) expect(html).toContain(`href="/account/tickets/${id}"`);
+    expect(html.match(/>View ticket</g)).toHaveLength(3);
+    expect(html).toMatch(LOG_OUT);
+    expect(html).not.toContain(ACCOUNT_LINK);
+    expect(html).not.toMatch(MYANMAR);
     expect(html).not.toContain("Phone linked");
   });
 
-  it("links back to /account", () => {
-    expect(renderList({ kind: "loading" })).toContain('href="/account"');
-  });
-});
-
-describe("TicketListView: shared seats (plan 4 Task 11)", () => {
-  it("a leader's seat a friend claimed: Claimed by, no Show QR, not a link", () => {
+  it("two events: two cards in API order", () => {
     const html = renderList({
       kind: "list",
-      tickets: [ticket({ id: "s1", sharedWith: "k***@gmail.com" })],
+      tickets: [ticket({ id: "a1" }), ticket({ id: "c1", eventId: "intake-2", eventName: "Beats Run" })],
     });
-    expect(html).toContain("Claimed by k***@gmail.com");
-    expect(html).toMatch(MYANMAR);
-    expect(html).not.toContain("Show QR");
-    expect(html).not.toContain("<a href=\"/account/tickets/s1\"");
+    expect(html.indexOf("Sky Festival")).toBeLessThan(html.indexOf("Beats Run"));
+  });
+
+  it("the event image as a thumbnail, or a neutral block", () => {
+    const withImage = renderList({ kind: "list", tickets: [ticket({ eventImageUrl: "https://x/img.jpg" })] });
+    expect(withImage).toMatch(/<img[^>]*src="https:\/\/x\/img.jpg"/);
+    const without = renderList({ kind: "list", tickets: [ticket()] });
+    expect(without).not.toContain("<img");
+    expect(without).toContain("bg-gray-100");
+  });
+
+  it("a void ticket: Cancelled, no link", () => {
+    const html = renderList({ kind: "list", tickets: [ticket({ id: "v1", status: "void", bound: true })] });
+    expect(html).toContain("Cancelled");
+    expect(html).not.toContain("/account/tickets/v1");
+    expect(html).not.toContain("View ticket");
+  });
+
+  it("a seat a friend claimed: With …, no View ticket", () => {
+    const html = renderList({ kind: "list", tickets: [ticket({ id: "s1", sharedWith: "k***@gmail.com" })] });
+    expect(html).toContain("With k***@gmail.com");
     expect(html).not.toContain("/account/tickets/s1");
-    expect(html).not.toContain("Link sent");
+    expect(html).not.toContain("View ticket");
+    expect(html).not.toContain("Share link sent");
   });
 
-  it("an open link: Link sent, and the seat still links to its QR", () => {
-    const html = renderList({ kind: "list", tickets: [ticket({ id: "l1", linkOpen: true, canShare: true })] });
-    expect(html).toContain("Link sent");
-    expect(html).toContain('href="/account/tickets/l1"');
-  });
-
-  it("no open link (claimed, cancelled or after admission): no Link sent", () => {
-    const html = renderList({ kind: "list", tickets: [ticket({ id: "n1", linkOpen: false })] });
-    expect(html).not.toContain("Link sent");
-  });
-
-  it("a holder's seat: From the leader, linking to its QR", () => {
+  it("a holder's seat: From the leader, no total, View ticket", () => {
     const html = renderList({
       kind: "list",
       tickets: [ticket({ id: "h1", role: "holder", leaderEmail: "k***@gmail.com", canGiveBack: true })],
     });
     expect(html).toContain("From k***@gmail.com");
+    expect(html).toContain("bg-blue-50 text-blue-800");
+    expect(html).toContain("Ticket 1<");
+    expect(html).not.toContain("Ticket 1 of");
     expect(html).toContain('href="/account/tickets/h1"');
-    expect(html).toContain("Show QR");
   });
 });
 
@@ -149,11 +177,6 @@ describe("list helpers", () => {
     expect(eventDateLabel("2026-12-20", "2026-12-21")).toBe("20 Dec 2026 – 21 Dec 2026");
     expect(eventDateLabel("2026-12-20", "2026-12-20")).toBe("20 Dec 2026");
     expect(eventDateLabel(null, "2026-12-21")).toBeNull();
-  });
-
-  it("groupByEvent keeps two same-named events apart", () => {
-    const groups = groupByEvent([ticket({ id: "x" }), ticket({ id: "y", eventId: "intake-2" })]);
-    expect(groups.map((g) => g.tickets.map((t) => t.id))).toEqual([["x"], ["y"]]);
   });
 
   it("signInHref encodes next", () => {
@@ -199,11 +222,11 @@ describe("LiveTicketView", () => {
     expect(html).toContain("leader@example.test");
   });
 
-  it("ready: a visible countdown and the keep-open notice in both languages", () => {
+  it("ready: a visible countdown and the keep-open notice, English only", () => {
     const html = renderLive(ready({ secondsLeft: 7 }));
     expect(html).toContain("QR changes in 7s");
     expect(html).toContain("Open this page before you arrive and keep it open.");
-    expect(html).toContain("ပွဲသို့ မရောက်မီ");
+    expect(html).not.toMatch(MYANMAR);
   });
 
   it("ready without a QR yet: a placeholder, no image", () => {
@@ -227,14 +250,17 @@ describe("LiveTicketView", () => {
     expect(renderLive(ready())).not.toContain("Add to Home Screen");
   });
 
-  it("the Home Screen hint says to open the page in Safari first (in-app webviews can't add it), in both languages", () => {
+  it("the Home Screen hint says to open the page in Safari first (in-app webviews can't add it), English only", () => {
     const html = renderLive(ready({ showHomeScreenHint: true }));
     expect(html).toContain("open this page in Safari first");
-    expect(html).toContain("Safari တွင် ဦးစွာ ဖွင့်ပါ");
+    expect(html).not.toMatch(MYANMAR);
   });
 
-  it("signed out: Sign in, with next set to this ticket", () => {
+  it("signed out: Log in, with next set to this ticket", () => {
     const html = renderLive({ kind: "signedOut" });
+    expect(html).toContain("Log in to see your ticket.");
+    expect(html).toContain(">Log in</a>");
+    expect(html).not.toContain("Sign in");
     expect(html).toContain(`href="/account?next=%2Faccount%2Ftickets%2F${ID}"`);
   });
 
@@ -276,7 +302,7 @@ describe("LiveTicketView", () => {
 
   it("loading, and a link back to the list", () => {
     const html = renderLive({ kind: "loading" });
-    expect(html).toMatch(MYANMAR);
+    expect(html).not.toMatch(MYANMAR);
     expect(html).toContain('href="/account/tickets"');
   });
 });
@@ -317,6 +343,20 @@ describe("secrets stay out of logs and the page", () => {
 
   it.each(files)("%s has no console.log / console.warn / console.debug", (f) => {
     expect(read(f)).not.toMatch(/console\.(log|warn|info|debug)\(/);
+  });
+
+  it.each([
+    "src/app/(public)/account/tickets/TicketList.tsx",
+    "src/app/(public)/account/tickets/[id]/LiveTicket.tsx",
+    "src/app/(public)/account/tickets/[id]/SeatSharing.tsx",
+    "src/app/(public)/t/claim/ClaimSeat.tsx",
+    "src/components/enroll/ProtectedGate.tsx",
+    "src/components/enroll/OpenMyTickets.tsx",
+  ])("%s is English only: no Myanmar text, no font-myanmar", (f) => {
+    const src = read(f);
+    expect(src).not.toMatch(MYANMAR);
+    expect(src).not.toContain("font-myanmar");
+    expect(src).not.toContain("NEEDS NATIVE REVIEW");
   });
 
   it("the ticket page renders the QR text only as an image", () => {

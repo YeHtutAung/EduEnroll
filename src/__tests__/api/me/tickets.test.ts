@@ -161,7 +161,31 @@ describe("GET /api/me/tickets", () => {
         canShare: true,
         canGiveBack: false,
         shareClosesAt: shareCutoffAt("2026-12-20"),
+        orderRef: "",
+        eventImageUrl: null,
       },
+    ]);
+  });
+
+  it("carries the order reference and the event image", async () => {
+    ticketsResult = {
+      data: [
+        row("t1", {
+          enrollments: { buyer_id: BUYER, status: "confirmed", enrollment_ref: "LM-1129-68HJ52" },
+          intakes: { name: "Sky Festival", ticket_protection: true, hero_image_url: "https://x/img.jpg" },
+        }),
+        row("t2", {
+          seat_no: 2,
+          enrollments: { buyer_id: BUYER, status: "confirmed", enrollment_ref: "LM-1129-68HJ52" },
+          intakes: { name: "Sky Festival", ticket_protection: true, hero_image_url: null },
+        }),
+      ],
+      error: null,
+    };
+    const body = await ok();
+    expect(body.tickets.map((t) => [t.orderRef, t.eventImageUrl])).toEqual([
+      ["LM-1129-68HJ52", "https://x/img.jpg"],
+      ["LM-1129-68HJ52", null],
     ]);
   });
 
@@ -316,6 +340,20 @@ describe("GET /api/me/tickets: seat sharing (plan 4 Task 9)", () => {
     const t = byId(await ok());
     expect(t.own).toMatchObject({ role: "leader", leaderEmail: null, sharedWith: null });
     expect(t.claimed).toMatchObject({ role: "holder", leaderEmail: "l***@example.test", sharedWith: null, linkOpen: false });
+  });
+
+  it("a holder never receives the leader's order reference (it opens the order's details)", async () => {
+    ticketsResult = { data: [row("own", { enrollments: { buyer_id: BUYER, status: "confirmed", enrollment_ref: "LM-MINE" } })], error: null };
+    heldResult = {
+      data: [held("claimed", { enrollments: { buyer_id: OTHER_BUYER, status: "confirmed", enrollment_ref: "LM-THEIRS" } })],
+      error: null,
+    };
+    profilesResult = { data: [{ id: OTHER_BUYER, email: "leader@example.test" }], error: null };
+    const body = await ok();
+    const t = byId(body);
+    expect(t.own).toMatchObject({ role: "leader", orderRef: "LM-MINE" });
+    expect(t.claimed).toMatchObject({ role: "holder", orderRef: "" });
+    expect(JSON.stringify(body)).not.toContain("LM-THEIRS");
   });
 
   it("a leader's seat a friend holds: sharedWith masked, bound false, can't share", async () => {

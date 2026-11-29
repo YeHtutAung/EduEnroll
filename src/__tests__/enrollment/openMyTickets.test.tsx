@@ -43,12 +43,14 @@ describe("orderTicketsMissing", () => {
 });
 
 describe("OpenMyTickets", () => {
-  it("links to /account/tickets with the bilingual label and no QR or download", () => {
+  it("links to /account/tickets with an English-only label and no QR or download", () => {
     const html = renderToStaticMarkup(<OpenMyTickets count={2} />);
     expect(ACCOUNT_TICKETS_PATH).toBe("/account/tickets");
     expect(html).toContain('href="/account/tickets"');
     expect(html).toContain(OPEN_MY_TICKETS_EN);
-    expect(html).toContain("font-myanmar");
+    expect(html).toContain("Open my tickets");
+    expect(html).not.toMatch(/[က-႟]/);
+    expect(html).not.toContain("font-myanmar");
     expect(html).not.toMatch(/<img|<canvas|download/i);
   });
 

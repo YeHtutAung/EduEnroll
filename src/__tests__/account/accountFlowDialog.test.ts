@@ -10,7 +10,13 @@ describe("bootPlan", () => {
       notice: "staff",
       stripNotice: true,
     });
-    expect(bootPlan("page", "")).toEqual({ next: "/account", notice: null, stripNotice: false });
+  });
+
+  it("page mode with no ?next=, or an unsafe one, lands on My tickets; an explicit safe next is kept", () => {
+    expect(bootPlan("page", "")).toEqual({ next: "/account/tickets", notice: null, stripNotice: false });
+    expect(bootPlan("page", "?next=%2F%2Fevil").next).toBe("/account/tickets"); // unsafe → My tickets
+    expect(bootPlan("page", "?next=%2Fenroll%2Fx").next).toBe("/enroll/x"); // explicit safe next kept
+    expect(bootPlan("page", "?next=%2Faccount").next).toBe("/account"); // explicit /account kept
   });
 
   it("dialog mode never reads the host page's URL; next is the given page", () => {
@@ -42,6 +48,11 @@ describe("AccountSignIn dialog wiring (source)", () => {
 
   it("calls onSignedIn when the state reaches signedIn (not via goNext)", () => {
     expect(src).toMatch(/mode === "dialog" && state\.step === "signedIn"/);
+  });
+
+  it("goNext in page mode is a full page load, not a client-side replace", () => {
+    expect(src).toContain("window.location.assign(effect.to)");
+    expect(src).not.toContain("router.replace(effect.to)");
   });
 
   it("boots through bootPlan", () => {

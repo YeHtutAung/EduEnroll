@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { canDismiss, closeAction, sessionMayExist } from "@/components/tenant/accountDialogPolicy";
+import { canDismiss, closeAction, dialogDestination, sessionMayExist } from "@/components/tenant/accountDialogPolicy";
 import type { AccountState } from "@/app/(public)/account/accountFlow";
 
 describe("canDismiss", () => {
@@ -33,5 +33,15 @@ describe("sessionMayExist / closeAction", () => {
   it("closing reloads after a possible session, otherwise just closes", () => {
     expect(closeAction(true)).toBe("reload");
     expect(closeAction(false)).toBe("close");
+  });
+});
+
+describe("dialogDestination", () => {
+  it("tickets: Google returns to My tickets and signed-in goes there", () => {
+    expect(dialogDestination("tickets", "/enroll/x?a=1")).toEqual({ next: "/account/tickets", onSignedIn: "assign" });
+  });
+
+  it("stay (default): Google returns here and signed-in reloads", () => {
+    expect(dialogDestination("stay", "/enroll/x?a=1")).toEqual({ next: "/enroll/x?a=1", onSignedIn: "reload" });
   });
 });

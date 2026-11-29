@@ -18,3 +18,20 @@ export function sessionMayExist(state: AccountState | null): boolean {
 export function closeAction(sessionTouched: boolean): "reload" | "close" {
   return sessionTouched ? "reload" : "close";
 }
+
+// ─── Where the pop-up lands after log-in (spec 2026-11-29 buyer UI §5) ──────
+//
+// "tickets" (the header's Log in): Google returns to My tickets and a code
+// sign-in goes there. "stay" (the default, e.g. the gate): Google returns to
+// the page the pop-up opened on and a code sign-in reloads it.
+
+export type DialogAfter = "tickets" | "stay";
+
+export function dialogDestination(
+  after: DialogAfter,
+  currentPage: string,
+): { next: string; onSignedIn: "assign" | "reload" } {
+  return after === "tickets"
+    ? { next: "/account/tickets", onSignedIn: "assign" }
+    : { next: currentPage, onSignedIn: "reload" };
+}

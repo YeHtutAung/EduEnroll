@@ -1,7 +1,6 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
-import { useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
 import { isPasswordSession } from "@/lib/authMethod";
 import { isInAppBrowser } from "@/lib/inAppBrowser";
@@ -32,115 +31,56 @@ import {
 // reducer, which hands it to the single verifyCode effect. It is never kept in
 // React state, put in a URL, or logged; this file logs nothing at all.
 
-// Myanmar text: every `mm` string below is new and needs native review.
-type Bilingual = { en: string; mm: string };
-
 const COPY = {
-  heading: { en: "My account", mm: "ကျွန်ုပ်၏ အကောင့်" },
-  loading: { en: "Loading…", mm: "ခေတ္တစောင့်ပါ…" },
-  emailHeading: { en: "Sign in with your email", mm: "သင့်အီးမေးလ်ဖြင့် ဝင်ရောက်ပါ" },
-  emailHelp: {
-    en: "We'll email you a 6-digit code.",
-    mm: "ဂဏန်း ၆ လုံးပါ ကုဒ်ကို သင့်အီးမေးလ်သို့ ပို့ပေးပါမည်။",
-  },
-  emailLabel: { en: "Email", mm: "အီးမေးလ်" },
-  sendCode: { en: "Send code", mm: "ကုဒ် ပို့ရန်" },
-  codeHeading: { en: "Enter the code", mm: "ကုဒ်ကို ထည့်ပါ" },
-  codeSentTo: { en: "We sent a 6-digit code to", mm: "ဂဏန်း ၆ လုံးပါ ကုဒ်ကို ဤလိပ်စာသို့ ပို့ထားပါသည်" },
-  codeLabel: { en: "6-digit code", mm: "ဂဏန်း ၆ လုံး ကုဒ်" },
-  verify: { en: "Sign in", mm: "ဝင်ရောက်ရန်" },
-  useAnotherEmail: { en: "Use another email", mm: "အခြား အီးမေးလ် သုံးရန်" },
-  resend: { en: "Resend code", mm: "ကုဒ် ပြန်ပို့ရန်" },
-  signedInAs: { en: "Signed in as", mm: "ဝင်ရောက်ထားသော အကောင့်" },
-  signOut: { en: "Sign out", mm: "ထွက်ရန်" },
-  tryAgain: { en: "Try again", mm: "ထပ်မံကြိုးစားရန်" },
-  sending: { en: "Sending…", mm: "ပို့နေသည်…" },
-  checking: { en: "Checking…", mm: "စစ်ဆေးနေသည်…" },
-  staffSession: {
-    en: "You're signed in as staff on this site. Sign out of the admin, or use another browser, to buy tickets.",
-    mm: "ဤဆိုက်တွင် ဝန်ထမ်းအဖြစ် ဝင်ရောက်ထားပါသည်။ လက်မှတ်ဝယ်ရန် admin မှ ထွက်ပါ သို့မဟုတ် အခြား browser ကို သုံးပါ။",
-  },
-  somethingWrong: {
-    en: "Something went wrong. Please try again.",
-    mm: "တစ်ခုခု မှားယွင်းနေပါသည်။ ထပ်မံကြိုးစားပါ။",
-  },
-  // needs native review (every mm string from here to the end of COPY)
-  continueWithGoogle: { en: "Continue with Google", mm: "Google ဖြင့် ဆက်လက်ရန်" },
-  openingGoogle: { en: "Opening Google…", mm: "Google ကို ဖွင့်နေသည်…" },
-  or: { en: "or", mm: "သို့မဟုတ်" },
-  inAppBrowser: {
-    en: "Google sign-in doesn't work inside this app. Open this page in Chrome or Safari, or use an email code.",
-    mm: "ဤ app အတွင်း၌ Google ဖြင့် ဝင်ရောက်၍ မရပါ။ ဤစာမျက်နှာကို Chrome သို့မဟုတ် Safari တွင် ဖွင့်ပါ၊ သို့မဟုတ် အီးမေးလ်ကုဒ်ကို သုံးပါ။",
-  },
-  copyLink: { en: "Copy link", mm: "လင့်ခ် ကူးယူရန်" },
-  linkCopied: { en: "Link copied", mm: "လင့်ခ် ကူးယူပြီးပါပြီ" },
-  myTickets: { en: "My tickets", mm: "ကျွန်ုပ်၏ လက်မှတ်များ" },
-} satisfies Record<string, Bilingual>;
+  heading: "Your account",
+  loading: "Loading…",
+  emailHeading: "Log in",
+  emailHelp: "See and manage your tickets.",
+  emailLabel: "Email",
+  emailPlaceholder: "name@example.com",
+  sendCode: "Email me a code",
+  codeHeading: "Enter the code",
+  codeSentTo: "We sent a 6-digit code to",
+  codeLabel: "6-digit code",
+  verify: "Log in",
+  useAnotherEmail: "Use another email",
+  resend: "Resend code",
+  signedInAs: "Signed in as",
+  signOut: "Sign out",
+  tryAgain: "Try again",
+  sending: "Sending…",
+  checking: "Checking…",
+  staffSession: "You're signed in as staff on this site. Sign out of the admin, or use another browser, to buy tickets.",
+  somethingWrong: "Something went wrong. Try again.",
+  continueWithGoogle: "Continue with Google",
+  openingGoogle: "Opening Google…",
+  or: "or",
+  inAppBrowser: "Google log-in doesn't work inside this app. Open this page in Chrome or Safari, or use an email code.",
+  copyLink: "Copy link",
+  linkCopied: "Link copied",
+  myTickets: "My tickets",
+} satisfies Record<string, string>;
 
-const NOTICES: Record<Notice, Bilingual & { tone: "error" | "info" }> = {
-  invalidEmail: {
-    tone: "error",
-    en: "Enter a valid email address.",
-    mm: "မှန်ကန်သော အီးမေးလ်လိပ်စာ ထည့်ပါ။",
-  },
-  tooManyCodes: {
-    tone: "error",
-    en: "Too many codes requested. Please try again later.",
-    mm: "ကုဒ် တောင်းဆိုမှု များလွန်းပါသည်။ ခဏကြာမှ ပြန်ကြိုးစားပါ။",
-  },
-  sendFailed: {
-    tone: "error",
-    en: "We couldn't send the code. Please try again.",
-    mm: "ကုဒ် ပို့၍ မရပါ။ ထပ်မံကြိုးစားပါ။",
-  },
-  codeResent: { tone: "info", en: "We sent a new code.", mm: "ကုဒ်အသစ် ပို့ပြီးပါပြီ။" },
-  invalidCode: {
-    tone: "error",
-    en: "Enter the 6-digit code.",
-    mm: "ဂဏန်း ၆ လုံး ကုဒ်ကို ထည့်ပါ။",
-  },
-  wrongCode: {
-    tone: "error",
-    en: "That code is wrong or has expired.",
-    mm: "ကုဒ် မှားနေပါသည် သို့မဟုတ် သက်တမ်းကုန်သွားပါပြီ။",
-  },
-  tooManyTries: {
-    tone: "error",
-    en: "Too many tries. Please wait and try again.",
-    mm: "ကြိုးစားမှု များလွန်းပါသည်။ ခဏစောင့်ပြီး ပြန်ကြိုးစားပါ။",
-  },
+const NOTICES: Record<Notice, { text: string; tone: "error" | "info" }> = {
+  invalidEmail: { tone: "error", text: "Enter a valid email address." },
+  tooManyCodes: { tone: "error", text: "Too many codes requested. Try again later." },
+  sendFailed: { tone: "error", text: "We couldn't send the code. Try again." },
+  codeResent: { tone: "info", text: "We sent a new code." },
+  invalidCode: { tone: "error", text: "Enter the 6-digit code." },
+  wrongCode: { tone: "error", text: "That code is wrong or has expired." },
+  tooManyTries: { tone: "error", text: "Too many tries. Wait a moment, then try again." },
   staff: {
     tone: "error",
-    en: "This address belongs to a staff account. Use a different email to buy tickets.",
-    mm: "ဤလိပ်စာသည် ဝန်ထမ်းအကောင့် ဖြစ်ပါသည်။ လက်မှတ်ဝယ်ရန် အခြားအီးမေးလ် သုံးပါ။",
+    text: "This address belongs to a staff account. Use a different email to buy tickets.",
   },
-  deletion: {
-    tone: "error",
-    en: "This account is being deleted, so it can't be used to sign in.",
-    mm: "ဤအကောင့်ကို ဖျက်နေဆဲ ဖြစ်သောကြောင့် ဝင်ရောက်၍ မရပါ။",
-  },
-  expired: {
-    tone: "error",
-    en: "Your sign-in expired. Please sign in again.",
-    mm: "ဝင်ရောက်မှု သက်တမ်းကုန်သွားပါပြီ။ ပြန်လည်ဝင်ရောက်ပါ။",
-  },
-  accountReady: {
-    tone: "info",
-    en: "Your account is ready. Sign in once more to continue.",
-    // needs native review
-    mm: "သင့်အကောင့် အဆင်သင့်ဖြစ်ပါပြီ။ ဆက်လက်ရန် နောက်တစ်ကြိမ် ဝင်ရောက်ပါ။",
-  },
+  deletion: { tone: "error", text: "This account is being deleted, so it can't be used to log in." },
+  expired: { tone: "error", text: "Your log-in expired. Log in again." },
+  accountReady: { tone: "info", text: "Your account is ready. Log in once more to continue." },
   googleFailed: {
     tone: "error",
-    en: "We couldn't sign you in with Google. Please try again, or use an email code.",
-    // needs native review
-    mm: "Google ဖြင့် ဝင်ရောက်၍ မရပါ။ ထပ်မံကြိုးစားပါ သို့မဟုတ် အီးမေးလ်ကုဒ်ကို သုံးပါ။",
+    text: "We couldn't log you in with Google. Try again, or use an email code.",
   },
-  generic: {
-    tone: "error",
-    en: "We couldn't sign you in. Please try again.",
-    mm: "ဝင်ရောက်၍ မရပါ။ ထပ်မံကြိုးစားပါ။",
-  },
+  generic: { tone: "error", text: "We couldn't log you in. Try again." },
 };
 
 // ─── Presentational view (static-rendered in tests) ─────────────────────────
@@ -160,6 +100,11 @@ export interface AccountViewProps {
   inAppBrowser: boolean;
   /** Copy link just succeeded. */
   linkCopied: boolean;
+  /**
+   * The "Your account" page heading; off in the pop-up, where the step's own
+   * title shows, and on the email step, whose card's "Log in" is the title. Default true.
+   */
+  showPageHeading?: boolean;
 }
 
 const inputClass =
@@ -168,15 +113,6 @@ const primaryButton =
   "w-full rounded-lg bg-[#1a6b3c] px-5 py-3 text-sm font-semibold text-white hover:bg-[#155d33] transition-colors disabled:opacity-50 disabled:cursor-not-allowed";
 const secondaryButton =
   "rounded-lg px-3 py-2 text-sm font-medium text-[#1a6b3c] underline hover:text-[#155d33] disabled:opacity-50 disabled:cursor-not-allowed";
-
-function Text({ copy, className = "" }: { copy: Bilingual; className?: string }) {
-  return (
-    <>
-      <span className={className}>{copy.en}</span>
-      <span className={`font-myanmar block ${className}`}>{copy.mm}</span>
-    </>
-  );
-}
 
 function NoticeBox({ notice }: { notice: Notice | null }) {
   if (!notice) return null;
@@ -187,18 +123,13 @@ function NoticeBox({ notice }: { notice: Notice | null }) {
       : "border-green-200 bg-green-50 text-green-800";
   return (
     <div role={n.tone === "error" ? "alert" : "status"} className={`mb-4 rounded-lg border p-3 text-sm ${tone}`}>
-      <p>{n.en}</p>
-      <p className="font-myanmar mt-0.5">{n.mm}</p>
+      <p>{n.text}</p>
     </div>
   );
 }
 
-function BusyLabel({ copy }: { copy: Bilingual }) {
-  return (
-    <>
-      {copy.en} / <span className="font-myanmar">{copy.mm}</span>
-    </>
-  );
+function BusyLabel({ copy }: { copy: string }) {
+  return <>{copy}</>;
 }
 
 function Card({ children }: { children: ReactNode }) {
@@ -206,30 +137,34 @@ function Card({ children }: { children: ReactNode }) {
 }
 
 const googleButton =
-  "flex w-full items-center justify-center gap-2 rounded-lg border border-gray-300 bg-white px-5 py-3 text-sm font-semibold text-gray-800 hover:bg-gray-50 transition-colors disabled:opacity-50 disabled:cursor-not-allowed";
+  "flex w-full items-center justify-center gap-3 rounded-lg border border-gray-300 bg-white px-4 py-3 text-sm font-medium text-gray-900 hover:bg-gray-50 disabled:opacity-50 disabled:cursor-not-allowed";
+
+/** Google's four-colour "G". */
+function GoogleG() {
+  return (
+    <svg width="18" height="18" viewBox="0 0 48 48" aria-hidden="true">
+      <path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z" />
+      <path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z" />
+      <path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z" />
+      <path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z" />
+    </svg>
+  );
+}
 
 /**
- * Above the email field: "Continue with Google", or, inside an in-app browser
- * where Google refuses OAuth, why not and a Copy link button.
+ * First, above the email field: "Continue with Google", or, inside an in-app
+ * browser where Google refuses OAuth, why not and a Copy link button. Then the
+ * "or" divider.
  */
 function GoogleSignIn(props: AccountViewProps & { state: Extract<AccountState, { step: "email" }> }) {
   const { state } = props;
   return (
-    <div className="mb-4">
+    <div>
       {props.inAppBrowser ? (
         <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
-          <p>{COPY.inAppBrowser.en}</p>
-          <p className="font-myanmar mt-0.5">{COPY.inAppBrowser.mm}</p>
+          <p>{COPY.inAppBrowser}</p>
           <button type="button" onClick={props.onCopyLink} className={`mt-2 ${secondaryButton}`}>
-            {props.linkCopied ? (
-              <span role="status">
-                {COPY.linkCopied.en} / <span className="font-myanmar">{COPY.linkCopied.mm}</span>
-              </span>
-            ) : (
-              <>
-                {COPY.copyLink.en} / <span className="font-myanmar">{COPY.copyLink.mm}</span>
-              </>
-            )}
+            {props.linkCopied ? <span role="status">{COPY.linkCopied}</span> : COPY.copyLink}
           </button>
         </div>
       ) : (
@@ -238,14 +173,17 @@ function GoogleSignIn(props: AccountViewProps & { state: Extract<AccountState, {
             <BusyLabel copy={COPY.openingGoogle} />
           ) : (
             <>
-              {COPY.continueWithGoogle.en} / <span className="font-myanmar">{COPY.continueWithGoogle.mm}</span>
+              <GoogleG />
+              {COPY.continueWithGoogle}
             </>
           )}
         </button>
       )}
-      <p className="mt-4 text-center text-xs uppercase tracking-wide text-gray-400">
-        {COPY.or.en} / <span className="font-myanmar normal-case">{COPY.or.mm}</span>
-      </p>
+      <div className="my-4 flex items-center gap-3 text-xs text-gray-400">
+        <div className="h-px flex-1 bg-gray-200" aria-hidden="true" />
+        {COPY.or}
+        <div className="h-px flex-1 bg-gray-200" aria-hidden="true" />
+      </div>
     </div>
   );
 }
@@ -258,7 +196,7 @@ function Body(props: AccountViewProps) {
       return (
         <Card>
           <p className="text-center text-sm text-gray-500">
-            <Text copy={COPY.loading} />
+            {COPY.loading}
           </p>
         </Card>
       );
@@ -267,10 +205,10 @@ function Body(props: AccountViewProps) {
       return (
         <Card>
           <div role="alert" className="mb-4 text-center text-sm text-gray-700">
-            <Text copy={COPY.somethingWrong} />
+            {COPY.somethingWrong}
           </div>
           <button type="button" onClick={props.onRetryLoad} className={primaryButton}>
-            {COPY.tryAgain.en} / <span className="font-myanmar">{COPY.tryAgain.mm}</span>
+            {COPY.tryAgain}
           </button>
         </Card>
       );
@@ -279,14 +217,13 @@ function Body(props: AccountViewProps) {
       return (
         <Card>
           <div role="alert" className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800">
-            <p>{COPY.staffSession.en}</p>
-            <p className="font-myanmar mt-0.5">{COPY.staffSession.mm}</p>
+            <p>{COPY.staffSession}</p>
           </div>
           {/* Only a non-password (left-over code) session: a password session
               is their admin session and is never signed out from here. */}
           {state.canSignOut && (
             <button type="button" onClick={props.onSignOut} disabled={state.busy} className={`mt-4 ${primaryButton}`}>
-              {COPY.signOut.en} / <span className="font-myanmar">{COPY.signOut.mm}</span>
+              {COPY.signOut}
             </button>
           )}
         </Card>
@@ -300,16 +237,16 @@ function Body(props: AccountViewProps) {
       return (
         <Card>
           <h2 className="text-lg font-semibold text-gray-900">
-            <Text copy={COPY.emailHeading} />
+            {COPY.emailHeading}
           </h2>
           <p className="mb-4 mt-1 text-sm text-gray-600">
-            <Text copy={COPY.emailHelp} />
+            {COPY.emailHelp}
           </p>
           <NoticeBox notice={state.notice} />
           <GoogleSignIn {...props} state={state} />
           <form method="post" onSubmit={onSubmit} noValidate aria-busy={state.busy}>
             <label htmlFor="account-email" className="mb-2 block text-sm font-medium text-gray-700">
-              {COPY.emailLabel.en} / <span className="font-myanmar">{COPY.emailLabel.mm}</span>
+              {COPY.emailLabel}
             </label>
             <input
               id="account-email"
@@ -318,6 +255,7 @@ function Body(props: AccountViewProps) {
               autoComplete="email"
               inputMode="email"
               required
+              placeholder={COPY.emailPlaceholder}
               defaultValue={state.email}
               // On returning here (Use another email, or after a notice), not
               // on first arrival.
@@ -329,9 +267,7 @@ function Body(props: AccountViewProps) {
               {state.busy && !state.signingOut && !state.google ? (
                 <BusyLabel copy={COPY.sending} />
               ) : (
-                <>
-                  {COPY.sendCode.en} / <span className="font-myanmar">{COPY.sendCode.mm}</span>
-                </>
+                COPY.sendCode
               )}
             </button>
           </form>
@@ -347,16 +283,15 @@ function Body(props: AccountViewProps) {
       return (
         <Card>
           <h2 className="text-lg font-semibold text-gray-900">
-            <Text copy={COPY.codeHeading} />
+            {COPY.codeHeading}
           </h2>
           <p className="mb-4 mt-1 text-sm text-gray-600">
-            {COPY.codeSentTo.en} <strong className="break-all">{state.email}</strong>
-            <span className="font-myanmar block">{COPY.codeSentTo.mm}</span>
+            {COPY.codeSentTo} <strong className="break-all">{state.email}</strong>
           </p>
           <NoticeBox notice={state.notice} />
           <form method="post" onSubmit={onSubmit} noValidate aria-busy={state.busy}>
             <label htmlFor="account-code" className="mb-2 block text-sm font-medium text-gray-700">
-              {COPY.codeLabel.en} / <span className="font-myanmar">{COPY.codeLabel.mm}</span>
+              {COPY.codeLabel}
             </label>
             <input
               id="account-code"
@@ -376,23 +311,19 @@ function Body(props: AccountViewProps) {
               {state.busy && !state.resending ? (
                 <BusyLabel copy={COPY.checking} />
               ) : (
-                <>
-                  {COPY.verify.en} / <span className="font-myanmar">{COPY.verify.mm}</span>
-                </>
+                COPY.verify
               )}
             </button>
           </form>
           <div className="mt-4 flex flex-wrap justify-between gap-2">
             <button type="button" onClick={props.onUseAnotherEmail} disabled={state.busy} className={secondaryButton}>
-              {COPY.useAnotherEmail.en} / <span className="font-myanmar">{COPY.useAnotherEmail.mm}</span>
+              {COPY.useAnotherEmail}
             </button>
             <button type="button" onClick={props.onResend} disabled={state.busy} className={secondaryButton}>
               {state.resending ? (
                 <BusyLabel copy={COPY.sending} />
               ) : (
-                <>
-                  {COPY.resend.en} / <span className="font-myanmar">{COPY.resend.mm}</span>
-                </>
+                COPY.resend
               )}
             </button>
           </div>
@@ -404,14 +335,14 @@ function Body(props: AccountViewProps) {
       return (
         <Card>
           <div role="alert" className="mb-4 text-center text-sm text-gray-700">
-            <Text copy={COPY.somethingWrong} />
+            {COPY.somethingWrong}
           </div>
           <button type="button" onClick={props.onRetryProfile} disabled={state.busy} className={primaryButton}>
-            {COPY.tryAgain.en} / <span className="font-myanmar">{COPY.tryAgain.mm}</span>
+            {COPY.tryAgain}
           </button>
           <div className="mt-4 text-center">
             <button type="button" onClick={props.onUseAnotherEmail} disabled={state.busy} className={secondaryButton}>
-              {COPY.useAnotherEmail.en} / <span className="font-myanmar">{COPY.useAnotherEmail.mm}</span>
+              {COPY.useAnotherEmail}
             </button>
           </div>
         </Card>
@@ -421,7 +352,7 @@ function Body(props: AccountViewProps) {
       return (
         <Card>
           <p className="text-sm text-gray-600">
-            {COPY.signedInAs.en} / <span className="font-myanmar">{COPY.signedInAs.mm}</span>
+            {COPY.signedInAs}
           </p>
           <p className="mt-1 break-all text-lg font-semibold text-gray-900">{state.email}</p>
           {/* A plain link: a full page load, like every other exit here. */}
@@ -429,23 +360,24 @@ function Body(props: AccountViewProps) {
             href="/account/tickets"
             className="mt-6 block w-full rounded-lg border border-[#1a6b3c] px-5 py-3 text-center text-sm font-semibold text-[#1a6b3c] hover:bg-green-50 transition-colors"
           >
-            {COPY.myTickets.en} / <span className="font-myanmar">{COPY.myTickets.mm}</span>
+            {COPY.myTickets}
           </a>
           <button type="button" onClick={props.onSignOut} disabled={state.busy} className={`mt-3 ${primaryButton}`}>
-            {COPY.signOut.en} / <span className="font-myanmar">{COPY.signOut.mm}</span>
+            {COPY.signOut}
           </button>
         </Card>
       );
   }
 }
 
-export function AccountView(props: AccountViewProps) {
+export function AccountView({ showPageHeading = true, ...props }: AccountViewProps) {
   return (
     <div className="mx-auto max-w-md">
-      <div className="mb-8 text-center">
-        <h1 className="text-2xl font-bold text-gray-900">{COPY.heading.en}</h1>
-        <p className="font-myanmar mt-1 text-gray-600">{COPY.heading.mm}</p>
-      </div>
+      {showPageHeading && props.state.step !== "email" && (
+        <div className="mb-8 text-center">
+          <h1 className="text-2xl font-bold text-gray-900">{COPY.heading}</h1>
+        </div>
+      )}
       {/* Keyed by step so each form mounts fresh: the email field picks up its
           default again, and a typed code never survives a step change. */}
       <Body key={props.state.step} {...props} />
@@ -498,7 +430,6 @@ export default function AccountSignIn({ mode = "page", next, onSignedIn, onState
   const mounted = useRef(true);
   const [inAppBrowser, setInAppBrowser] = useState(false);
   const [linkCopied, setLinkCopied] = useState(false);
-  const router = useRouter();
   /** `?next=` through safeNext(), read once at mount (/account until then). */
   const ctxRef = useRef<AccountContext>({ next: nextFromSearch("") });
 
@@ -600,9 +531,10 @@ export default function AccountSignIn({ mode = "page", next, onSignedIn, onState
       }
       case "goNext": {
         if (mode === "dialog") return;
-        // (Dialog mode reloads the page on signedIn instead; see the effect below.)
-        // effect.to passed safeNext(): a same-origin path only.
-        router.replace(effect.to);
+        // (Dialog mode handles signedIn itself; see the effect below.)
+        // A full load, so the header (which checks the session once, on mount)
+        // re-checks after sign-in. effect.to passed safeNext(): same-origin.
+        window.location.assign(effect.to);
         return;
       }
       case "signOutLocal": {
@@ -701,6 +633,7 @@ export default function AccountSignIn({ mode = "page", next, onSignedIn, onState
       onCopyLink={() => void copyLink()}
       inAppBrowser={inAppBrowser}
       linkCopied={linkCopied}
+      showPageHeading={mode !== "dialog"}
     />
   );
 }

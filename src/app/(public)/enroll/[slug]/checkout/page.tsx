@@ -10,7 +10,6 @@ import { emailBlockedFor, emailBlockedMessage, emailTypoToConfirm } from "@/lib/
 import { isAccountEmailKey, lockedOrderEmail } from "@/lib/enrollment/accountEmail";
 import AttendeeSection, { AttendeeTotals, type AttendeeCardSlot } from "@/components/enrollment/AttendeeSection";
 import { attendeeFieldErrors, attendeeSlots, attendeesPayload, slotKey } from "@/lib/enrollment/attendees";
-import ProtectedNotice from "@/components/enroll/ProtectedNotice";
 import ProtectedGate, { AccountEmailField } from "@/components/enroll/ProtectedGate";
 import { useAccountDialog } from "@/components/tenant/AccountDialog";
 import {
@@ -534,7 +533,6 @@ function CheckoutForm() {
   if (gate !== "open" && gate !== "signedIn") {
     return (
       <div className="min-h-screen flex flex-col items-center justify-center gap-4 px-5" style={{ background: "#f7f5ef" }}>
-        <ProtectedNotice className="w-full max-w-md" />
         <div className="w-full">
           <ProtectedGate state={gate} next={currentSignInHref()} onSignIn={accountDialog?.open} />
         </div>
@@ -562,8 +560,6 @@ function CheckoutForm() {
         ))}
         <p className="text-[10px] mt-1" style={{ color: "#9a9484" }}>{summary.event_name}</p>
       </div>
-
-      {gate === "signedIn" && <ProtectedNotice className="mb-5" />}
 
       {/* Attendee details form */}
       <p className="text-[11px] font-bold tracking-[1.2px] uppercase pb-1.5 mb-4" style={{ color: "#0f1f42", borderBottom: "1.5px solid #eee9dc" }}>
