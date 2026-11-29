@@ -177,6 +177,24 @@ export function hrefWithoutNotice(href: string): string {
   return url.toString();
 }
 
+export type AccountMode = "page" | "dialog";
+
+/**
+ * Where the flow starts. Page mode (/account) reads ?next= and ?notice= from
+ * the URL and strips the notice. Dialog mode (the header pop-up, design
+ * 2026-11-29 §4) never touches the host page's URL: next is the page the
+ * pop-up opened on (used only for Google), through safeNext().
+ */
+export function bootPlan(
+  mode: AccountMode,
+  search: string,
+  dialogNext?: string,
+): { next: string; notice: string | null; stripNotice: boolean } {
+  if (mode === "dialog") return { next: safeNext(dialogNext ?? ""), notice: null, stripNotice: false };
+  const notice = noticeFromSearch(search);
+  return { next: nextFromSearch(search), notice, stripNotice: notice !== null };
+}
+
 export function normalizeEmail(raw: string): string {
   return raw.trim().toLowerCase();
 }
