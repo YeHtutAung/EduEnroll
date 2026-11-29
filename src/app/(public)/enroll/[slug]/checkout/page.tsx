@@ -12,6 +12,7 @@ import AttendeeSection, { AttendeeTotals, type AttendeeCardSlot } from "@/compon
 import { attendeeFieldErrors, attendeeSlots, attendeesPayload, slotKey } from "@/lib/enrollment/attendees";
 import ProtectedNotice from "@/components/enroll/ProtectedNotice";
 import ProtectedGate, { AccountEmailField } from "@/components/enroll/ProtectedGate";
+import { useAccountDialog } from "@/components/tenant/AccountDialog";
 import {
   currentSignInHref,
   eventIsProtected,
@@ -279,6 +280,8 @@ function CheckoutForm() {
   const params = useParams<{ slug: string }>();
   const searchParams = useSearchParams();
   const router = useRouter();
+  // The header's log-in pop-up; null outside the provider (the link still works).
+  const accountDialog = useAccountDialog();
   const ref = searchParams.get("ref") ?? "";
 
   const [summary, setSummary] = useState<EnrollmentSummary | null>(null);
@@ -533,7 +536,7 @@ function CheckoutForm() {
       <div className="min-h-screen flex flex-col items-center justify-center gap-4 px-5" style={{ background: "#f7f5ef" }}>
         <ProtectedNotice className="w-full max-w-md" />
         <div className="w-full">
-          <ProtectedGate state={gate} next={currentSignInHref()} />
+          <ProtectedGate state={gate} next={currentSignInHref()} onSignIn={accountDialog?.open} />
         </div>
       </div>
     );

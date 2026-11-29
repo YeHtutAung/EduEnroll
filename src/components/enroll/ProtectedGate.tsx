@@ -9,6 +9,8 @@ import { STAFF_MESSAGE } from "@/lib/enrollment/protectedGate";
 //
 // - open / signedIn: the children, untouched.
 // - signedOut: "Sign in to continue" and a link to /account?next=<this page>.
+//   With onSignIn, a click opens the header's log-in pop-up instead; the link
+//   stays as the fallback.
 // - staff: the staff message the server answers with.
 // - unavailable: the session couldn't be checked; try again.
 //
@@ -17,14 +19,27 @@ import { STAFF_MESSAGE } from "@/lib/enrollment/protectedGate";
 //
 // NEEDS NATIVE REVIEW: every Myanmar line in this file is a draft.
 
+/** The sign-in link's click: opens the pop-up when one is available, else the link navigates. */
+export function signInClickHandler(onSignIn?: () => void) {
+  return onSignIn
+    ? (e: { preventDefault(): void }) => {
+        e.preventDefault();
+        onSignIn();
+      }
+    : undefined;
+}
+
 export default function ProtectedGate({
   state,
   next,
+  onSignIn,
   children,
 }: {
   state: GateState;
   /** The sign-in href, built by accountSignInHref() from the current path and query. */
   next: string;
+  /** Opens the header's log-in pop-up; the link stays as the fallback. */
+  onSignIn?: () => void;
   children?: ReactNode;
 }) {
   if (state === "open" || state === "signedIn") return <>{children}</>;
@@ -39,6 +54,7 @@ export default function ProtectedGate({
         </p>
         <a
           href={next}
+          onClick={signInClickHandler(onSignIn)}
           className="mt-5 inline-block rounded-lg bg-gray-900 px-5 py-2.5 text-sm font-semibold text-white hover:opacity-90"
         >
           Sign in / <span className="font-myanmar">အကောင့်ဝင်ရန်</span>

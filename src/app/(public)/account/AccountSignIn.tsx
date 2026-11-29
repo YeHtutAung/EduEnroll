@@ -9,12 +9,13 @@ import { signOutLocal } from "./signOutLocal";
 import {
   accountReducer,
   bootOnce,
+  bootPlan,
   googleRedirectTo,
   hrefWithoutNotice,
   initialAccount,
   nextFromSearch,
-  noticeFromSearch,
   type AccountContext,
+  type AccountMode,
   type AccountEffect,
   type AccountEvent,
   type AccountState,
@@ -475,7 +476,18 @@ export async function readProfileResponse(res: Response): Promise<{ email?: stri
 
 const wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
-export default function AccountSignIn() {
+export interface AccountSignInProps {
+  /** "dialog": the header pop-up (design 2026-11-29 §4). Default "page" (/account). */
+  mode?: AccountMode;
+  /** Dialog mode: the page the pop-up opened on (path + query). */
+  next?: string;
+  /** Dialog mode: called whenever the state reaches signedIn, by any path. */
+  onSignedIn?: () => void;
+  /** Every state change, for the pop-up's dismissal rules. */
+  onStateChange?: (state: AccountState) => void;
+}
+
+export default function AccountSignIn({ mode = "page", next, onSignedIn, onStateChange }: AccountSignInProps = {}) {
   // The server render and first paint show "loading"; the mount effect picks
   // the real first transition, since it needs location's ?notice=.
   const stateRef = useRef<AccountState>(initialAccount().state);
@@ -587,6 +599,8 @@ export default function AccountSignIn() {
         return;
       }
       case "goNext": {
+        if (mode === "dialog") return;
+        // (Dialog mode reloads the page on signedIn instead; see the effect below.)
         // effect.to passed safeNext(): a same-origin path only.
         router.replace(effect.to);
         return;
@@ -609,12 +623,12 @@ export default function AccountSignIn() {
     // Once per page: a remount must not re-read the (now removed) notice, nor
     // start a second profile POST or sign-out.
     if (!boot.current.started) {
-      ctxRef.current = { next: nextFromSearch(window.location.search) };
-      const notice = noticeFromSearch(window.location.search);
-      if (notice !== null) {
+      const plan = bootPlan(mode, window.location.search, next);
+      ctxRef.current = { next: plan.next };
+      if (plan.stripNotice) {
         window.history.replaceState(window.history.state, "", hrefWithoutNotice(window.location.href));
       }
-      const first = bootOnce(boot.current, initialAccount(notice));
+      const first = bootOnce(boot.current, initialAccount(plan.notice));
       if (first) {
         stateRef.current = first.state;
         setState(first.state);
@@ -632,7 +646,21 @@ export default function AccountSignIn() {
       mounted.current = false;
       window.removeEventListener("pageshow", onPageShow);
     };
-  }, [dispatch]);
+  }, [dispatch, mode, next]);
+
+  // Keep the latest callbacks without re-running effects.
+  const onSignedInRef = useRef(onSignedIn);
+  const onStateChangeRef = useRef(onStateChange);
+  onSignedInRef.current = onSignedIn;
+  onStateChangeRef.current = onStateChange;
+
+  useEffect(() => {
+    onStateChangeRef.current?.(state);
+    // Dialog mode: reaching signedIn by ANY path (code + profile POST, or a
+    // 200 on the profile load) reloads the host page. Not tied to goNext,
+    // which signedIn() emits only when next isn't /account.
+    if (mode === "dialog" && state.step === "signedIn") onSignedInRef.current?.();
+  }, [state, mode]);
 
   const copyLink = useCallback(async () => {
     const href = hrefWithoutNotice(window.location.href);

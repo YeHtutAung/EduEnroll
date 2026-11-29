@@ -1,7 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 import { submitTrustedOfficialOrder } from "@/lib/enrollment/trustedOfficialCheckout";
-import ProtectedGate, { AccountEmailField } from "@/components/enroll/ProtectedGate";
+import { readFileSync } from "node:fs";
+import path from "node:path";
+import ProtectedGate, { AccountEmailField, signInClickHandler } from "@/components/enroll/ProtectedGate";
 import ProtectedNotice, { PROTECTED_NOTICE_EN, PROTECTED_NOTICE_MM } from "@/components/enroll/ProtectedNotice";
 import {
   accountSignInHref,
@@ -176,5 +178,38 @@ describe("checkout/new: the server's protected-event refusals bring up the gate"
     await expect(submitTrustedOfficialOrder(attempt)).resolves.toEqual({ kind: "staff" });
     expect(removeItem).not.toHaveBeenCalled();
     vi.unstubAllGlobals();
+  });
+});
+
+describe("ProtectedGate sign-in pop-up", () => {
+  it("with onSignIn, the link's click is prevented and opens the pop-up", () => {
+    let prevented = false;
+    let opened = false;
+    const handler = signInClickHandler(() => {
+      opened = true;
+    });
+    handler?.({ preventDefault: () => (prevented = true) });
+    expect(prevented).toBe(true);
+    expect(opened).toBe(true);
+  });
+
+  it("without onSignIn there is no handler: the link works as before", () => {
+    expect(signInClickHandler(undefined)).toBeUndefined();
+  });
+
+  it("the card keeps its /account href either way", () => {
+    const next = "/account?next=%2Fenroll%2Fform";
+    const html = renderToStaticMarkup(<ProtectedGate state="signedOut" next={next} onSignIn={() => {}} />);
+    expect(html).toContain(`href="${next.replace(/&/g, "&amp;")}"`);
+  });
+
+  it.each([
+    "src/app/(public)/enroll/form/page.tsx",
+    "src/app/(public)/enroll/[slug]/checkout/page.tsx",
+    "src/app/(public)/enroll/[slug]/checkout/new/page.tsx",
+  ])("%s passes the pop-up opener to the gate", (file) => {
+    const src = readFileSync(path.join(process.cwd(), file), "utf8");
+    expect(src).toContain("useAccountDialog()");
+    expect(src).toMatch(/<ProtectedGate[^>]*onSignIn=\{accountDialog\?\.open\}/);
   });
 });
