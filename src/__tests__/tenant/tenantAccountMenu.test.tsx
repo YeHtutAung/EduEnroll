@@ -5,6 +5,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { AccountMenuView } from "@/components/tenant/TenantAccountMenu";
 
 const noop = () => {};
+const MYANMAR = /[က-႟]/;
 const render = (state: Parameters<typeof AccountMenuView>[0]["state"], open = false) =>
   renderToStaticMarkup(
     <AccountMenuView state={state} open={open} busy={false} onLogIn={noop} onToggle={noop} onLogOut={noop} />,
@@ -15,11 +16,28 @@ describe("AccountMenuView", () => {
     expect(render({ kind: "loading" })).toContain('data-account-menu="loading"');
   });
 
-  it("signed out shows Log in (bilingual)", () => {
+  it("signed out shows a Log in pill, English only", () => {
     const html = render({ kind: "signedOut" });
     expect(html).toContain("Log in");
-    expect(html).toContain("အကောင့်ဝင်ရန်");
+    expect(html).toContain("rounded-full");
+    expect(html).not.toMatch(MYANMAR);
     expect(html).not.toContain("My tickets");
+  });
+
+  it("signed in shows My tickets and the account initial, English only", () => {
+    const html = render({ kind: "signedIn", email: "a@b.co" });
+    expect(html).toContain("My tickets");
+    expect(html).toContain('href="/account/tickets"');
+    expect(html).toMatch(/>A<\/button>/);
+    expect(html).not.toMatch(MYANMAR);
+    expect(render({ kind: "signedIn", email: "a@b.co" }, true)).not.toMatch(MYANMAR);
+  });
+
+  it("the header Log in aims at My tickets (source)", () => {
+    const src = readFileSync(path.join(process.cwd(), "src/components/tenant/TenantAccountMenu.tsx"), "utf8");
+    expect(src).toContain('dialog.open({ after: "tickets" })');
+    expect(src).toContain('"/account?next=%2Faccount%2Ftickets"');
+    expect(src).not.toContain("NEEDS NATIVE REVIEW");
   });
 
   it("a buyer gets My tickets linking to /account/tickets, and the email + Log out when open", () => {

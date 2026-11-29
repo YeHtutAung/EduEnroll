@@ -5,18 +5,34 @@ import { usePathname } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
 import { signOutLocal } from "@/app/(public)/account/signOutLocal";
 import { resolveAccountMenu, type MenuState } from "@/lib/account/accountMenu";
-import { accountSignInHref } from "@/lib/enrollment/protectedGate";
 import { useAccountDialog } from "./AccountDialog";
 
 // ─── Header: Log in / My tickets (design 2026-11-29 §3) ─────────────────────
 // Rendered by the (public) layout only on tenants that use ticket protection.
-// NEEDS NATIVE REVIEW: the Myanmar strings below are drafts.
 
 const COPY = {
-  logIn: { en: "Log in", mm: "အကောင့်ဝင်ရန်" },
-  myTickets: { en: "My tickets", mm: "ကျွန်ုပ်၏ လက်မှတ်များ" },
-  logOut: { en: "Log out", mm: "ထွက်ရန်" },
+  logIn: "Log in",
+  myTickets: "My tickets",
+  logOut: "Log out",
 };
+
+function UserIcon() {
+  return (
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <circle cx="12" cy="8" r="4" />
+      <path d="M4 21a8 8 0 0 1 16 0" />
+    </svg>
+  );
+}
+
+function TicketIcon() {
+  return (
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M3 8a2 2 0 0 0 2-2h14a2 2 0 0 0 2 2v2a2 2 0 0 0 0 4v2a2 2 0 0 0-2 2H5a2 2 0 0 0-2-2v-2a2 2 0 0 0 0-4z" />
+      <path d="M13 6v2M13 11v2M13 16v2" />
+    </svg>
+  );
+}
 
 export function AccountMenuView({
   state,
@@ -48,17 +64,22 @@ export function AccountMenuView({
         type="button"
         data-account-menu="signedOut"
         onClick={onLogIn}
-        className="rounded-full border border-gray-300 px-4 py-2 text-sm font-semibold text-gray-900 hover:bg-gray-50"
+        className="inline-flex items-center gap-2 rounded-full border border-gray-300 bg-white px-4 py-2 text-sm font-medium text-gray-900 hover:bg-gray-50"
       >
-        {COPY.logIn.en} / <span className="font-myanmar">{COPY.logIn.mm}</span>
+        <UserIcon />
+        {COPY.logIn}
       </button>
     );
   }
   return (
     <div ref={menuRef} data-account-menu="signedIn" className="relative flex items-center gap-2">
       {/* A plain link: a full page load, like every buyer-page exit. */}
-      <a href="/account/tickets" className="rounded-full bg-gray-900 px-4 py-2 text-sm font-semibold text-white hover:opacity-90">
-        {COPY.myTickets.en} / <span className="font-myanmar">{COPY.myTickets.mm}</span>
+      <a
+        href="/account/tickets"
+        className="inline-flex items-center gap-2 rounded-full px-3 py-2 text-sm font-medium text-gray-900 hover:bg-gray-100"
+      >
+        <TicketIcon />
+        {COPY.myTickets}
       </a>
       <button
         type="button"
@@ -66,9 +87,9 @@ export function AccountMenuView({
         aria-expanded={open}
         aria-label="Account"
         onClick={onToggle}
-        className="rounded-full border border-gray-300 px-3 py-2 text-sm text-gray-700 hover:bg-gray-50"
+        className="h-8 w-8 rounded-full bg-[#1a6b3c]/10 text-sm font-semibold text-[#1a6b3c]"
       >
-        ▾
+        {state.email.charAt(0).toUpperCase()}
       </button>
       {open && (
         <div role="menu" className="absolute right-0 top-full z-40 mt-2 w-64 rounded-xl border border-gray-200 bg-white p-3 shadow-lg">
@@ -80,7 +101,7 @@ export function AccountMenuView({
             disabled={busy}
             className="mt-3 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm font-semibold text-gray-900 hover:bg-gray-50 disabled:opacity-50"
           >
-            {COPY.logOut.en} / <span className="font-myanmar">{COPY.logOut.mm}</span>
+            {COPY.logOut}
           </button>
         </div>
       )}
@@ -106,7 +127,7 @@ export default function TenantAccountMenu() {
     };
   }, []);
 
-  // While the ▾ menu is open: Escape or a pointerdown outside closes it.
+  // While the account menu is open: Escape or a pointerdown outside closes it.
   useEffect(() => {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => {
@@ -124,8 +145,9 @@ export default function TenantAccountMenu() {
   }, [open]);
 
   const logIn = () => {
-    if (dialog) dialog.open();
-    else window.location.assign(accountSignInHref(window.location.pathname, window.location.search));
+    // The header always aims at My tickets (design 2026-11-29 §5).
+    if (dialog) dialog.open({ after: "tickets" });
+    else window.location.assign("/account?next=%2Faccount%2Ftickets");
   };
 
   const logOut = async () => {
