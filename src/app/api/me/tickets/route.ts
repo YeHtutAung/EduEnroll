@@ -49,6 +49,13 @@ export interface AccountTicket {
   canGiveBack: boolean;
   /** When sharing closes (Unix seconds), from shareCutoffAt(eventDate). */
   shareClosesAt: number | null;
+  /**
+   * The order's reference (enrollments.enrollment_ref), on the order's own rows only.
+   * "" on a seat held from someone else's order: a holder never receives it.
+   */
+  orderRef: string;
+  /** The event's image (intakes.hero_image_url), or null. */
+  eventImageUrl: string | null;
 }
 
 interface Row {
@@ -61,22 +68,22 @@ interface Row {
   tenant_id: string;
   holder_buyer_id: string | null;
   first_scan_at: string | null;
-  enrollments: { buyer_id: string | null; status: string } | null;
-  intakes: { name: string; ticket_protection: boolean } | null;
+  enrollments: { buyer_id: string | null; status: string; enrollment_ref: string | null } | null;
+  intakes: { name: string; ticket_protection: boolean; hero_image_url: string | null } | null;
   classes: { event_date: string | null; end_time: string | null } | null;
 }
 
 type Read<T> = { data: T | null; error: { code?: string } | null };
 
 const SELECT =
-  "id, status, tier, seat_no, attendee, intake_id, tenant_id, holder_buyer_id, first_scan_at, enrollments!inner(buyer_id, status), intakes!inner(name, ticket_protection), classes(event_date, end_time)";
+  "id, status, tier, seat_no, attendee, intake_id, tenant_id, holder_buyer_id, first_scan_at, enrollments!inner(buyer_id, status, enrollment_ref), intakes!inner(name, ticket_protection, hero_image_url), classes(event_date, end_time)";
 
 function noStore(res: NextResponse): NextResponse {
   res.headers.set("Cache-Control", "no-store");
   return res;
 }
 
-const unavailable = () => noStore(buyerError(503, "SERVER", "Please try again."));
+const unavailable = () => noStore(buyerError(503, "SERVER", "Try again."));
 
 export async function GET(): Promise<NextResponse> {
   const ctx = await requireBuyer();
@@ -201,12 +208,17 @@ export async function GET(): Promise<NextResponse> {
         // profile is deleted, so the flag does too.
         canGiveBack: role === "holder" && movable && !!leaderId && emails.has(leaderId),
         shareClosesAt,
+        // The order reference opens that order's details elsewhere, so only the
+        // order's own buyer gets it. A seat held from someone else's order never does.
+        orderRef: role === "leader" ? (r.enrollments?.enrollment_ref ?? "") : "",
+        eventImageUrl: r.intakes?.hero_image_url ?? null,
       };
     })
     .sort(
       (a, b) =>
         (a.eventDate ?? "9999").localeCompare(b.eventDate ?? "9999") ||
         a.eventId.localeCompare(b.eventId) ||
+        a.orderRef.localeCompare(b.orderRef) ||
         a.tier.localeCompare(b.tier) ||
         a.seatNo - b.seatNo,
     );

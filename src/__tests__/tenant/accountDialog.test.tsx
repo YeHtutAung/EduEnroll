@@ -22,6 +22,12 @@ describe("AccountDialogProvider", () => {
     expect(typeof (seen.value as { open?: unknown })?.open).toBe("function");
   });
 
+  it("open takes an optional destination, resolved by dialogDestination (source)", () => {
+    const src = readFileSync(path.join(process.cwd(), "src/components/tenant/AccountDialog.tsx"), "utf8");
+    expect(src).toContain("open: (options");
+    expect(src).toContain("dialogDestination(");
+  });
+
   it("useAccountDialog is null outside the provider", () => {
     const seen = { value: "unset" as unknown };
     renderToStaticMarkup(<Probe seen={seen} />);
@@ -32,7 +38,7 @@ describe("AccountDialogProvider", () => {
     const src = readFileSync(path.join(process.cwd(), "src/components/tenant/AccountDialog.tsx"), "utf8");
     // The dialog (and the AccountSignIn inside it) exists only while open,
     // so closing unmounts it and the next open boots fresh.
-    expect(src).toContain("{isOpen && <AccountDialog");
+    expect(src).toMatch(/\{after && <AccountDialog/);
     const provider = src.slice(src.indexOf("export function AccountDialogProvider"), src.indexOf("function AccountDialog("));
     expect(provider).not.toContain("<AccountSignIn");
     expect(src.slice(src.indexOf("function AccountDialog("))).toContain("<AccountSignIn");

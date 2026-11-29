@@ -9,14 +9,11 @@ import { canFallBack, decide, profileStep, type BindOutcome } from "./liveTicket
 import SeatSharing from "./SeatSharing";
 import {
   Card,
-  Inline,
-  Text,
   eventDateLabel,
   linkClass,
   primaryButton,
   readTicketList,
   signInHref,
-  type Bilingual,
 } from "../TicketList";
 
 // ─── /account/tickets/[id]: the live QR (design 6.1–6.3) ────────────────────
@@ -34,50 +31,24 @@ import {
 // The bound token, the device key and the QR text are never logged or shown
 // as text. This file logs nothing.
 
-// Myanmar text: every `mm` string in this file is new and needs native review.
 const COPY = {
-  heading: { en: "My ticket", mm: "ကျွန်ုပ်၏ လက်မှတ်" },
-  loading: { en: "Loading your ticket…", mm: "သင့်လက်မှတ်ကို ဖွင့်နေသည်…" },
-  signInPrompt: { en: "Sign in to see your ticket.", mm: "သင့်လက်မှတ်ကို ကြည့်ရန် ဝင်ရောက်ပါ။" },
-  signIn: { en: "Sign in", mm: "ဝင်ရောက်ရန်" },
-  notAvailable: {
-    en: "This ticket isn't available on this account.",
-    mm: "ဤလက်မှတ်ကို ဤအကောင့်တွင် အသုံးပြု၍ မရပါ။",
-  },
-  withSomeoneElse: {
-    en: "This seat is with someone else now.",
-    mm: "ဤထိုင်ခုံသည် ယခု အခြားသူထံတွင် ရှိနေပါသည်။", // NEEDS NATIVE REVIEW
-  },
-  error: {
-    en: "We couldn't load your ticket. Check your connection and try again.",
-    mm: "သင့်လက်မှတ်ကို ဖွင့်၍ မရပါ။ အင်တာနက် ချိတ်ဆက်မှုကို စစ်ဆေးပြီး ထပ်မံကြိုးစားပါ။",
-  },
-  noStorage: {
-    en: "This browser can't keep your ticket. Turn off private browsing, or open this page in Chrome or Safari.",
-    mm: "ဤ browser တွင် သင့်လက်မှတ်ကို သိမ်းဆည်း၍ မရပါ။ private browsing ကို ပိတ်ပါ သို့မဟုတ် ဤစာမျက်နှာကို Chrome သို့မဟုတ် Safari တွင် ဖွင့်ပါ။",
-  },
-  tryAgain: { en: "Try again", mm: "ထပ်မံကြိုးစားရန်" },
-  stale: {
-    en: "Couldn't refresh; showing your saved ticket.",
-    mm: "အသစ် ပြန်မရယူနိုင်ပါ၊ သိမ်းထားသော လက်မှတ်ကို ပြသနေပါသည်။",
-  },
-  keepOpen: {
-    en: "Open this page before you arrive and keep it open.",
-    mm: "ပွဲသို့ မရောက်မီ ဤစာမျက်နှာကို ဖွင့်ပြီး ဖွင့်ထားပါ။",
-  },
-  noScreenshot: {
-    en: "The QR changes every 15 seconds, so a screenshot won't work at the gate.",
-    mm: "QR ကုဒ်သည် ၁၅ စက္ကန့်တိုင်း ပြောင်းသောကြောင့် screenshot ဖြင့် ဝင်၍ မရပါ။",
-  },
-  homeScreen: {
-    en: "Add to Home Screen so this ticket stays on your phone. If you opened this link in Facebook or Messenger, open this page in Safari first.",
-    // needs native review
-    mm: "ဤလက်မှတ် သင့်ဖုန်းတွင် ဆက်ရှိနေစေရန် Home Screen သို့ ထည့်ပါ။ Facebook သို့မဟုတ် Messenger ထဲတွင် ဖွင့်ထားပါက ဤစာမျက်နှာကို Safari တွင် ဦးစွာ ဖွင့်ပါ။",
-  },
-  ticket: { en: "Ticket", mm: "လက်မှတ်" },
-  signedInAs: { en: "Signed in as", mm: "ဝင်ရောက်ထားသော အကောင့်" },
-  allTickets: { en: "All my tickets", mm: "လက်မှတ်များ အားလုံး" },
-} satisfies Record<string, Bilingual>;
+  heading: "My ticket",
+  loading: "Loading your ticket…",
+  signInPrompt: "Log in to see your ticket.",
+  signIn: "Log in",
+  notAvailable: "This ticket isn't available on this account.",
+  withSomeoneElse: "This seat is with someone else now.",
+  error: "We couldn't load your ticket. Check your connection and try again.",
+  noStorage: "This browser can't keep your ticket. Turn off private browsing, or open this page in Chrome or Safari.",
+  tryAgain: "Try again",
+  stale: "Couldn't refresh; showing your saved ticket.",
+  keepOpen: "Open this page before you arrive and keep it open.",
+  noScreenshot: "The QR changes every 15 seconds, so a screenshot won't work at the gate.",
+  homeScreen: "Add to Home Screen so this ticket stays on your phone. If you opened this link in Facebook or Messenger, open this page in Safari first.",
+  ticket: "Ticket",
+  signedInAs: "Signed in as",
+  allTickets: "All my tickets",
+} as const;
 
 export type LiveTicketState =
   | { kind: "loading" }
@@ -116,11 +87,11 @@ export function shouldShowHomeScreenHint(nav: {
 /** Re-exported for the view tests; defined in liveClock.ts. */
 export { secondsLeftAt };
 
-function Message({ copy, tone = "gray" }: { copy: Bilingual; tone?: "gray" | "red" }) {
+function Message({ copy, tone = "gray" }: { copy: string; tone?: "gray" | "red" }) {
   const cls = tone === "red" ? "text-red-800" : "text-gray-700";
   return (
     <div role={tone === "red" ? "alert" : undefined} className={`mb-4 text-center text-sm ${cls}`}>
-      <Text copy={copy} />
+      {copy}
     </div>
   );
 }
@@ -132,8 +103,7 @@ function Details({ ticket }: { ticket: AccountTicket }) {
       <h2 className="text-lg font-semibold text-gray-900">{ticket.eventName}</h2>
       {dates ? <p className="text-sm text-gray-500">{dates}</p> : null}
       <p className="mt-2 font-semibold text-gray-900">
-        {ticket.tier} · {COPY.ticket.en} {ticket.seatNo}
-        <span className="font-myanmar"> / {COPY.ticket.mm} {ticket.seatNo}</span>
+        {ticket.tier} · {COPY.ticket} {ticket.seatNo}
       </p>
       {ticket.attendeeName ? <p className="text-sm text-gray-700">{ticket.attendeeName}</p> : null}
     </div>
@@ -146,7 +116,7 @@ function Body({ ticketId, state, onRetry }: LiveTicketViewProps) {
       return (
         <Card>
           <p className="text-center text-sm text-gray-500">
-            <Text copy={COPY.loading} />
+            {COPY.loading}
           </p>
         </Card>
       );
@@ -155,7 +125,7 @@ function Body({ ticketId, state, onRetry }: LiveTicketViewProps) {
         <Card>
           <Message copy={COPY.signInPrompt} />
           <a href={signInHref(`/account/tickets/${encodeURIComponent(ticketId)}`)} className={primaryButton}>
-            <Inline copy={COPY.signIn} />
+            {COPY.signIn}
           </a>
         </Card>
       );
@@ -177,7 +147,7 @@ function Body({ ticketId, state, onRetry }: LiveTicketViewProps) {
         <Card>
           <Message copy={COPY.error} tone="red" />
           <button type="button" onClick={onRetry} className={primaryButton}>
-            <Inline copy={COPY.tryAgain} />
+            {COPY.tryAgain}
           </button>
         </Card>
       );
@@ -186,7 +156,7 @@ function Body({ ticketId, state, onRetry }: LiveTicketViewProps) {
         <Card>
           {state.notice === "stale" ? (
             <div role="status" className="mb-4 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
-              <Text copy={COPY.stale} />
+              {COPY.stale}
             </div>
           ) : null}
           {state.ticket ? <Details ticket={state.ticket} /> : null}
@@ -205,23 +175,22 @@ function Body({ ticketId, state, onRetry }: LiveTicketViewProps) {
             )}
           </div>
           <p className="mt-2 text-center text-xs text-gray-500" aria-live="off">
-            QR changes in {state.secondsLeft}s /{" "}
-            <span className="font-myanmar">QR ကုဒ် {state.secondsLeft} စက္ကန့်အတွင်း ပြောင်းပါမည်</span>
+            QR changes in {state.secondsLeft}s
           </p>
           <div className="mt-4 rounded-lg border border-green-200 bg-green-50 p-3 text-sm text-green-900">
-            <Text copy={COPY.keepOpen} />
+            {COPY.keepOpen}
             <p className="mt-2">
-              <Text copy={COPY.noScreenshot} />
+              {COPY.noScreenshot}
             </p>
           </div>
           {state.showHomeScreenHint ? (
             <div className="mt-3 rounded-lg border border-blue-200 bg-blue-50 p-3 text-sm text-blue-900">
-              <Text copy={COPY.homeScreen} />
+              {COPY.homeScreen}
             </div>
           ) : null}
           {state.ticket ? <SeatSharing ticket={state.ticket} /> : null}
           <p className="mt-4 text-center text-xs text-gray-500">
-            <Inline copy={COPY.signedInAs} />
+            {COPY.signedInAs}
           </p>
           <p className="break-all text-center text-sm font-medium text-gray-900">{state.email}</p>
         </Card>
@@ -233,13 +202,12 @@ export function LiveTicketView(props: LiveTicketViewProps) {
   return (
     <div className="mx-auto max-w-md">
       <div className="mb-6 text-center">
-        <h1 className="text-2xl font-bold text-gray-900">{COPY.heading.en}</h1>
-        <p className="font-myanmar mt-1 text-gray-600">{COPY.heading.mm}</p>
+        <h1 className="text-2xl font-bold text-gray-900">{COPY.heading}</h1>
       </div>
       <Body {...props} />
       <p className="mt-6 text-center">
         <a href="/account/tickets" className={linkClass}>
-          <Inline copy={COPY.allTickets} />
+          {COPY.allTickets}
         </a>
       </p>
     </div>
