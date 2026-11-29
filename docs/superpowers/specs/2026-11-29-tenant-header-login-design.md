@@ -53,7 +53,7 @@ Text is bilingual like the rest of the buyer pages (`Log in / အကောင့
 
 ### 4. The log-in pop-up
 
-**One dialog per page, shared through a provider.** A client `AccountDialogProvider` (`src/components/tenant/AccountDialog.tsx`) wraps the layout's `<main>` on every tenant host, whether or not `showAccount` is true (so a protected event's gate can still open it if the protection read failed). It owns the single dialog and exposes `useAccountDialog(): { open(): void } | null`. The header control and the gate cards both call `open()`. Outside the provider the hook returns `null`, and callers fall back to their link.
+**One dialog per page, shared through a provider.** A client `AccountDialogProvider` (`src/components/tenant/AccountDialog.tsx`) wraps the layout's whole body, the `<header>` and the `<main>` together (they are siblings in `layout.tsx`, so wrapping only `<main>` would leave the header control outside it), on every tenant host, whether or not `showAccount` is true (so a protected event's gate can still open it if the protection read failed). It owns the single dialog and exposes `useAccountDialog(): { open(): void } | null`. The header control and the gate cards both call `open()`. Outside the provider the hook returns `null`, and callers fall back to their link.
 
 The dialog is a modal (`role="dialog"`, `aria-modal`, focus moved in and returned on close) that renders the **existing** sign-in flow: `AccountSignIn` gains a `mode: "page" | "dialog"` prop (default `"page"`, so `/account` is unchanged). **The `AccountSignIn` instance is mounted when the dialog opens and unmounted when it closes**, so each open boots fresh (its `bootOnce` and other refs are per instance).
 
@@ -96,7 +96,8 @@ In dialog mode:
     - reloads on close after a verify;
   - a second open boots fresh;
   - the gate card calls `onSignIn` (with `preventDefault`) when given, falls back to the link when not, and keeps its `href`;
-  - `useAccountDialog()` returns `null` outside the provider.
+  - `useAccountDialog()` returns `null` outside the provider;
+  - inside the layout, both the header control and a gate card get a non-null `useAccountDialog()`.
 - **Unchanged:** existing `/account`, `accountFlow`, gate and checkout tests still pass.
 - **Staging (owner, Brave `plan-2026`):** signed out → header shows Log in; sign in with a code in the pop-up → page stays, header shows My tickets; My tickets opens the list; Log out → Log in again; Google from the pop-up returns to the event page; the Brave admin window shows no control; a tenant with no protected event (e.g. `tmf`) shows no change.
 
