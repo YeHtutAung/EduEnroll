@@ -54,7 +54,7 @@ Delete every `<ProtectedNotice … />` and its import from:
 - `src/app/(public)/enroll/[slug]/checkout/page.tsx` (two places)
 - `src/app/(public)/enroll/[slug]/checkout/new/page.tsx`
 
-Then delete `src/components/enroll/ProtectedNotice.tsx` and its tests. Nothing else uses it.
+Then delete `src/components/enroll/ProtectedNotice.tsx`. Its tests live inside the shared `src/__tests__/enrollment/protectedGate.test.tsx` (import, plus a `describe` block): delete only those parts, not the file. Nothing else uses it.
 
 ### 3. Header control
 
@@ -88,24 +88,29 @@ The sign-in email step in `AccountSignIn`, the same view for the page and the po
 - a buyer already signed in who opens `/account` is sent on to My tickets;
 - Google from `/account` returns to My tickets.
 
-**Consequence:** the `/account` signed-in screen (email, My tickets, Sign out) is no longer reached. Signing out lives in the header menu.
+**Page-mode `goNext` becomes a full page load.** `AccountSignIn`'s `goNext` effect in page mode uses `window.location.assign(effect.to)` instead of `router.replace`. The header control checks the session once, on mount. A soft navigation from `/account` to `/account/tickets` would therefore leave the header in its stale signed-out state, showing **Log in** to a signed-in buyer. A full load re-checks. Every `goNext` target already passed `safeNext()`, so it's a same-origin path.
 
-**Remove** My tickets' "My account" link, which would now bounce straight back.
+**Consequence:** the `/account` signed-in screen (email, My tickets, Sign out) is normally not reached. It stays in the code unchanged, apart from English copy, because an explicit `/account?next=/account` still lands on it.
+
+**Remove** My tickets' "My account" link, which would now bounce straight back. **Add** a **Log out** text button at the bottom of My tickets in its place. It runs the same `signOutLocal`, then loads `/account`. This keeps a way to sign out on hosts where the header control isn't shown: no tenant slug, or a failed protection read.
 
 `/auth/callback`'s own default stays `/account` (`safeNext`'s `DEFAULT_NEXT` is unchanged). `/account` then forwards to My tickets.
 
 ### 6. My tickets, layout 3A
 
 **API.** `GET /api/me/tickets` adds two read-only fields to each `AccountTicket`:
-- `orderRef: string | null`, from `enrollments.enrollment_ref`;
+- `orderRef: string`, from `enrollments.enrollment_ref`. The column is non-null and the join is `enrollments!inner`; if it is somehow empty, the row is grouped under its own order with the line "Order";
 - `eventImageUrl: string | null`, from `intakes.hero_image_url`.
 
 Both come in the existing select. No other query, and no migration.
 
 **View.** Heading **Your tickets**. Tickets are grouped by event (`eventId`, existing order), then by order (`orderRef`, in API order). Per event, one card:
 - **Head:** the event image, 56 px rounded thumbnail, or a neutral block when there's none; then the event name and the date (existing `eventDateLabel`).
-- **Per order:** a small muted line "Order {orderRef} · {n} ticket(s)". `n` is the number of that order's tickets in the list. A holder only sees their one seat, so for a holder the line reads "Order {orderRef}" with no count.
-- **Per ticket:** a row with the tier (bold) and "Ticket {seatNo} of {n}" (a holder sees "Ticket {seatNo}"), plus the attendee name if set. On the right, one status chip, then a **View ticket** button linking to `/account/tickets/{id}`.
+- **Per order:** a small muted line "Order {orderRef} · {n} ticket(s)". `n` is the number of rows listed under that order, in any role.
+- **Per ticket:** a row with the tier (bold) and a seat line, plus the attendee name if set. On the right, one status chip, then a **View ticket** button linking to `/account/tickets/{id}`.
+- **The seat line:** seat numbers restart in each tier (class) of an order, because `seat_no` is unique per `(enrollment_id, class_id, seat_no)`.
+  - A **leader** row reads "Ticket {seatNo} of {m}", where `m` counts the leader rows with the same `orderRef` **and** tier.
+  - A **holder** row reads "Ticket {seatNo}". It only sees its own seat, so it has no total. This also covers an order that holds both roles after an order move.
 
 **Status chip, first match wins:**
 
@@ -145,7 +150,14 @@ Both come in the existing select. No other query, and no migration.
 - **Pop-up destination:** `open({ after: "tickets" })` makes signed-in go to `/account/tickets` and Google's `next` become `/account/tickets`; the default keeps reload and the current page. Pure helpers make this testable.
 - **`bootPlan("page", "")`** gives `next` `/account/tickets`; an explicit safe `?next=` is kept.
 - **API:** `orderRef` and `eventImageUrl` are mapped, including nulls.
-- **Grouping:** group by event then order; "Ticket n of N" for a leader, "Ticket n" for a holder; the chip precedence from the table.
+- **Grouping:**
+  - group by event, then order;
+  - a mixed-tier order (2 VIP + 3 GA) reads "Ticket 1 of 2" … and "Ticket 1 of 3" …;
+  - a holder reads "Ticket n";
+  - an order with both roles counts all its rows on the order line;
+  - the chip precedence from the table.
+- **Full-load `goNext`:** page mode's `goNext` uses `window.location.assign`, checked by source.
+- **My tickets Log out:** the list renders a **Log out** button and no "My account" link.
 - **Updated tests:** existing tests that assert Myanmar text or the "My account" link are updated to the new copy.
 
 **Staging check (owner, Brave):**
