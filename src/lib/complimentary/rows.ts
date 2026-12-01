@@ -18,8 +18,6 @@ export interface ComplimentaryRow {
   tierLevel: string;
   /** One of the event's size choices, in its own spelling; "" when the event asks none. */
   size: string;
-  /** Another line has the same email (allowed only with sharedEmail): the order key then adds the name. */
-  sharesEmail: boolean;
 }
 
 export type RowsResult = { ok: true; rows: ComplimentaryRow[] } | { ok: false; errors: string[] };
@@ -116,7 +114,6 @@ export function parseComplimentaryRows(
   const rows: ComplimentaryRow[] = [];
   const seenEmail = new Map<string, number>();
   const seenPerson = new Map<string, number>();
-  const emailCount = new Map<string, number>();
 
   records.slice(1).forEach((r, i) => {
     const line = i + 2;
@@ -147,16 +144,14 @@ export function parseComplimentaryRows(
     if (email) {
       if (firstLine === undefined) seenEmail.set(email, line);
       if (firstPerson === undefined) seenPerson.set(person, line);
-      emailCount.set(email, (emailCount.get(email) ?? 0) + 1);
     }
 
     if (problems.length) {
       errors.push(`Line ${line}: ${problems.join("; ")}`);
       return;
     }
-    rows.push({ line, name, phone, email, distance, tierLevel: tierLevel!, size: size ?? "", sharesEmail: false });
+    rows.push({ line, name, phone, email, distance, tierLevel: tierLevel!, size: size ?? "" });
   });
-  for (const row of rows) row.sharesEmail = (emailCount.get(row.email) ?? 0) > 1;
 
   if (errors.length) return { ok: false, errors };
   if (rows.length === 0) return { ok: false, errors: ["The list has a header but no people."] };
@@ -169,10 +164,89 @@ export function parseComplimentaryRows(
  * "comp:" prefix also tells these orders apart from bought ones.
  *
  * When people share an email (--shared-email), pass the name: the key becomes
- * one per email and name. Their names must then be spelt the same on every
- * re-run, or a re-run makes a second order.
+ * one per email and name. resolveComplimentaryKeys picks which form a line uses.
  */
 export function complimentaryKey(intakeId: string, email: string, sharedName?: string): string {
   const base = `comp:${intakeId}:${email.toLowerCase()}`;
-  return sharedName === undefined ? base : `${base}:${sharedName.trim().replace(/\s+/g, " ").toLowerCase()}`;
+  return sharedName === undefined ? base : `${base}:${normaliseName(sharedName)}`;
+}
+
+function normaliseName(name: string): string {
+  return name.trim().replace(/\s+/g, " ").toLowerCase();
+}
+
+/** What an existing complimentary order needs to be matched to a line. */
+export interface ExistingCompOrder {
+  enrollment_ref: string;
+  student_name_en: string;
+}
+
+export type KeysResult = { ok: true; keys: Map<number, string> } | { ok: false; errors: string[] };
+
+/**
+ * Decides each line's order key, so the same person keeps the same order
+ * whatever else the list holds on a re-run. An order may exist under either
+ * key format: plain `comp:<intake>:<email>` (made when the email was used once)
+ * or named `comp:<intake>:<email>:<name>` (made when people shared it).
+ *
+ * For each email:
+ *  1. a line whose named key exists keeps that order;
+ *  2. otherwise the plain order goes to the line whose name matches it;
+ *  3. without sharedEmail (one line per email) the plain key is the line's,
+ *     whatever name the order holds, as before --shared-email existed;
+ *  4. a plain order that no line claims while lines of that email are still
+ *     unmatched is ambiguous (a renamed person, or a different one): stop,
+ *     rather than give a second ticket or someone else's;
+ *  5. a new order takes the plain key when its line is alone on that email and
+ *     the plain key is free, else the named key.
+ *
+ * @param keyExists the orders already found under any of the lines' plain and
+ *                  named keys
+ */
+export function resolveComplimentaryKeys(
+  rows: ComplimentaryRow[],
+  intakeId: string,
+  keyExists: Map<string, ExistingCompOrder>,
+  sharedEmail: boolean,
+): KeysResult {
+  const keys = new Map<number, string>();
+  const errors: string[] = [];
+  const byEmail = new Map<string, ComplimentaryRow[]>();
+  for (const r of rows) byEmail.set(r.email, [...(byEmail.get(r.email) ?? []), r]);
+
+  for (const [email, group] of Array.from(byEmail.entries())) {
+    const plainKey = complimentaryKey(intakeId, email);
+    const plain = keyExists.get(plainKey);
+    let plainClaimed = false;
+    const open: ComplimentaryRow[] = [];
+    for (const r of group) {
+      const named = complimentaryKey(intakeId, email, r.name);
+      if (keyExists.has(named)) keys.set(r.line, named);
+      else open.push(r);
+    }
+    const unmatched: ComplimentaryRow[] = [];
+    for (const r of open) {
+      if (plain && !plainClaimed && normaliseName(plain.student_name_en) === normaliseName(r.name)) {
+        keys.set(r.line, plainKey);
+        plainClaimed = true;
+      } else {
+        unmatched.push(r);
+      }
+    }
+    if (!sharedEmail && group.length === 1 && unmatched.length === 1) {
+      keys.set(unmatched[0].line, plainKey);
+      continue;
+    }
+    if (unmatched.length && plain && !plainClaimed) {
+      errors.push(
+        `${unmatched.map((r) => `Line ${r.line}`).join(", ")}: ${plain.enrollment_ref} already exists for this email, ` +
+          `made for "${plain.student_name_en}", and no line has that name. Fix the name in the list or check it by hand.`,
+      );
+      continue;
+    }
+    for (const r of unmatched) {
+      keys.set(r.line, group.length === 1 && !plain ? plainKey : complimentaryKey(intakeId, email, r.name));
+    }
+  }
+  return errors.length ? { ok: false, errors } : { ok: true, keys };
 }

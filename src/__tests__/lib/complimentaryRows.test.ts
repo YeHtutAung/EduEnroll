@@ -4,6 +4,7 @@ import {
   normalisePhone,
   parseComplimentaryRows,
   parseCsv,
+  resolveComplimentaryKeys,
 } from "@/lib/complimentary/rows";
 
 const SIZES = ["Kids 6", "Kids 10", "XS", "S", "M", "L", "XL", "2XL", "3XL"];
@@ -59,7 +60,6 @@ describe("parseComplimentaryRows", () => {
           distance: "10km",
           tierLevel: "Early Bird - 10KM",
           size: "XL",
-          sharesEmail: false,
         },
       ],
     });
@@ -101,17 +101,17 @@ describe("parseComplimentaryRows", () => {
     if (!result.ok) expect(result.errors[0]).toMatch(/^Line 3: email repeats line 2/);
   });
 
-  it("with sharedEmail, lets two different people share an email and marks both", () => {
+  it("with sharedEmail, lets two different people share an email", () => {
     const result = parseComplimentaryRows(
       parseCsv(`${HEADER}\nA,09123456789,a@b.co,5KM,M\nB,09123456780,A@B.CO,10KM,L\nC,09123456781,c@b.co,5KM,S`),
       TIERS,
       SIZES,
       { sharedEmail: true },
     );
-    expect(result.ok && result.rows.map((r) => [r.name, r.sharesEmail])).toEqual([
-      ["A", true],
-      ["B", true],
-      ["C", false],
+    expect(result.ok && result.rows.map((r) => [r.name, r.email])).toEqual([
+      ["A", "a@b.co"],
+      ["B", "a@b.co"],
+      ["C", "c@b.co"],
     ]);
   });
 
@@ -159,5 +159,58 @@ describe("complimentaryKey", () => {
 
   it("adds the name, in any case and spacing, for a shared email", () => {
     expect(complimentaryKey("intake-1", "A@B.co", "  Mya   Mya ")).toBe("comp:intake-1:a@b.co:mya mya");
+  });
+});
+
+describe("resolveComplimentaryKeys", () => {
+  const I = "intake-1";
+  const row = (line: number, name: string, email: string) =>
+    ({ line, name, phone: "09123456789", email, distance: "5KM", tierLevel: "T", size: "M" });
+  const plain = (email: string) => complimentaryKey(I, email);
+  const named = (email: string, name: string) => complimentaryKey(I, email, name);
+  const order = (ref: string, name: string) => ({ enrollment_ref: ref, student_name_en: name });
+  const keysOf = (r: ReturnType<typeof resolveComplimentaryKeys>) => (r.ok ? Object.fromEntries(r.keys) : r.errors);
+
+  it("gives a new pair named keys and a lone person the plain key", () => {
+    const rows = [row(2, "A", "s@x.co"), row(3, "B", "s@x.co"), row(4, "C", "c@x.co")];
+    expect(keysOf(resolveComplimentaryKeys(rows, I, new Map(), true))).toEqual({
+      2: named("s@x.co", "A"),
+      3: named("s@x.co", "B"),
+      4: plain("c@x.co"),
+    });
+  });
+
+  it("keeps a lone person's plain order when a sharer is added later", () => {
+    const rows = [row(2, "A", "s@x.co"), row(3, "B", "s@x.co")];
+    const existing = new Map([[plain("s@x.co"), order("R1", "A")]]);
+    expect(keysOf(resolveComplimentaryKeys(rows, I, existing, true))).toEqual({
+      2: plain("s@x.co"),
+      3: named("s@x.co", "B"),
+    });
+  });
+
+  it("finds a shared person's named order when the list holds only them", () => {
+    const rows = [row(2, "B", "s@x.co")];
+    const existing = new Map([
+      [plain("s@x.co"), order("R1", "A")],
+      [named("s@x.co", "B"), order("R2", "B")],
+    ]);
+    expect(keysOf(resolveComplimentaryKeys(rows, I, existing, false))).toEqual({ 2: named("s@x.co", "B") });
+    expect(keysOf(resolveComplimentaryKeys(rows, I, existing, true))).toEqual({ 2: named("s@x.co", "B") });
+  });
+
+  it("without sharedEmail, a lone line keeps the plain order whatever its name", () => {
+    const existing = new Map([[plain("s@x.co"), order("R1", "Old Spelling")]]);
+    expect(keysOf(resolveComplimentaryKeys([row(2, "New Spelling", "s@x.co")], I, existing, false))).toEqual({
+      2: plain("s@x.co"),
+    });
+  });
+
+  it("with sharedEmail, stops when a plain order matches no name on the list", () => {
+    const rows = [row(2, "A", "s@x.co"), row(3, "B", "s@x.co")];
+    const existing = new Map([[plain("s@x.co"), order("R1", "Somebody Else")]]);
+    const result = resolveComplimentaryKeys(rows, I, existing, true);
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.errors[0]).toContain('Line 2, Line 3: R1 already exists for this email, made for "Somebody Else"');
   });
 });
