@@ -35,6 +35,46 @@ ALTER TABLE public.enrollments
   ADD CONSTRAINT enrollments_collected_consistent
   CHECK (collected_at IS NOT NULL OR (collected_by IS NULL AND collected_by_name IS NULL));
 
+-- Only the platform API may change them. Staff can UPDATE their tenant's
+-- enrollments rows directly through RLS (enrollments_update), which would skip
+-- the API's rules (confirmed orders only, owner-only undo, who pressed it), so
+-- a policy alone cannot protect these columns; this trigger checks who is
+-- making the change. Same pattern as guard_tenant_gtm_container.
+CREATE OR REPLACE FUNCTION public.guard_enrollment_collected()
+RETURNS trigger
+LANGUAGE plpgsql
+SET search_path = ''
+AS $$
+BEGIN
+  IF (TG_OP = 'INSERT' AND (NEW.collected_at IS NOT NULL
+                            OR NEW.collected_by IS NOT NULL
+                            OR NEW.collected_by_name IS NOT NULL))
+     OR (TG_OP = 'UPDATE' AND (NEW.collected_at IS DISTINCT FROM OLD.collected_at
+                               OR NEW.collected_by IS DISTINCT FROM OLD.collected_by
+                               OR NEW.collected_by_name IS DISTINCT FROM OLD.collected_by_name)) THEN
+    -- Allowed in exactly two cases:
+    --   1. the request carries the service_role claim (the platform's API), or
+    --   2. there is no request at all (no claims) and the session is a
+    --      database owner, i.e. a migration or the SQL editor.
+    -- Anything else is rejected.
+    IF coalesce(auth.role(), '') = 'service_role'
+       OR (coalesce(auth.role(), '') = ''
+           AND current_user IN ('postgres', 'supabase_admin')) THEN
+      NULL;
+    ELSE
+      RAISE EXCEPTION 'collected_* can only be changed through the admin API'
+        USING ERRCODE = '42501';
+    END IF;
+  END IF;
+  RETURN NEW;
+END;
+$$;
+
+DROP TRIGGER IF EXISTS trg_enrollments_guard_collected ON public.enrollments;
+CREATE TRIGGER trg_enrollments_guard_collected
+  BEFORE INSERT OR UPDATE OF collected_at, collected_by, collected_by_name ON public.enrollments
+  FOR EACH ROW EXECUTE FUNCTION public.guard_enrollment_collected();
+
 COMMENT ON COLUMN public.enrollments.collected_at IS
   'Physical ticket handed over (whole order). NULL = not collected. Not the order or payment status.';
 COMMENT ON COLUMN public.enrollments.collected_by IS
