@@ -10,6 +10,7 @@ import SeatSharing, {
   sharingRequests,
   shareClosesLabel,
   shareMessage,
+  shouldAutoShare,
   type SharingUi,
 } from "@/app/(public)/account/tickets/[id]/SeatSharing";
 
@@ -290,6 +291,42 @@ describe("the share URL stays out of storage, logs and the page", () => {
   });
 });
 
+describe("shouldAutoShare", () => {
+  const leader = ticket({ canShare: true });
+  it.each([
+    ["on, first time, leader who can share, no link, valid", true, leader, false, true],
+    ["off", false, leader, false, false],
+    ["already ran", true, leader, true, false],
+    ["holder", true, ticket({ role: "holder", canShare: true }), false, false],
+    ["can't share", true, ticket({ canShare: false }), false, false],
+    ["a link is already open", true, ticket({ canShare: true, linkOpen: true }), false, false],
+    ["void", true, ticket({ canShare: true, status: "void" }), false, false],
+  ])("%s", (_name, autoShare, t, ran, expected) => {
+    expect(shouldAutoShare(autoShare as boolean, t as AccountTicket, ran as boolean)).toBe(expected);
+  });
+});
+
+describe("shareLabel", () => {
+  it("replaces the primary button text; the default is Share this seat", () => {
+    const t = ticket({ canShare: true });
+    const labelled = renderToStaticMarkup(
+      <SeatSharingView ticket={t} ui={initialSharingUi(t)} now={BEFORE_CUTOFF} {...actions} shareLabel="Make a new link" />,
+    );
+    expect(labelled).toContain(">Make a new link<");
+    expect(labelled).not.toContain("Share this seat");
+    expect(render(t)).toContain(">Share this seat<");
+  });
+});
+
+describe("the default export with autoShare", () => {
+  it("sends nothing while rendering (the request runs after mount)", () => {
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+    renderToStaticMarkup(<SeatSharing ticket={ticket({ canShare: true })} autoShare onBusyChange={noop} />);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+});
+
 // No DOM in this suite (vitest runs in node, without jsdom or Testing
 // Library), so the default export's request handlers are driven directly.
 describe("sharingRequests", () => {
@@ -362,5 +399,34 @@ describe("sharingRequests", () => {
     const h = harness(ticket({ role: "holder", canGiveBack: true }));
     await h.reqs.giveBack();
     expect(h.goTo).toHaveBeenCalledWith("/account/tickets");
+  });
+
+  it("no timeout by default: no abort signal (the ticket page)", async () => {
+    const fetchMock = respond(200, { url: URL_SECRET });
+    vi.stubGlobal("fetch", fetchMock);
+    await harness().reqs.share();
+    const init = (fetchMock.mock.calls[0] as unknown[])[1] as RequestInit;
+    expect(init.signal).toBeUndefined();
+  });
+
+  it("with a timeout, every request carries an abort signal", async () => {
+    const fetchMock = respond(200, { url: URL_SECRET });
+    vi.stubGlobal("fetch", fetchMock);
+    const t = ticket({ canShare: true, linkOpen: true });
+    let ui = initialSharingUi(t);
+    const reqs = sharingRequests(t.id, (next) => (ui = { ...ui, ...next }), undefined, 15000);
+    await reqs.share();
+    await reqs.cancelLink();
+    for (const call of fetchMock.mock.calls as unknown[][]) {
+      expect((call[1] as RequestInit).signal).toBeInstanceOf(AbortSignal);
+    }
+  });
+
+  it("a timed-out request settles to the generic error", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => { throw new DOMException("timed out", "TimeoutError"); }));
+    const t = ticket({ canShare: true });
+    let ui = initialSharingUi(t);
+    await sharingRequests(t.id, (next) => (ui = { ...ui, ...next }), undefined, 15000).share();
+    expect(ui).toMatchObject({ busy: false, error: "generic", url: null });
   });
 });

@@ -57,6 +57,11 @@ export function shareMessage(eventName: string | null | undefined): string {
   return COPY.shareMessage.replace("{event}", known ?? COPY.anEvent);
 }
 
+/** The pop-up's Share: make the link on open, once, only when the button would. */
+export function shouldAutoShare(autoShare: boolean, t: AccountTicket, alreadyRan: boolean): boolean {
+  return autoShare && !alreadyRan && t.role === "leader" && t.canShare && !t.linkOpen && t.status === "valid";
+}
+
 const secondaryButton =
   "inline-block w-full rounded-lg border border-gray-300 bg-white px-5 py-3 text-center text-sm font-semibold text-gray-800 hover:bg-gray-50 transition-colors disabled:opacity-50 disabled:cursor-not-allowed";
 
@@ -108,6 +113,8 @@ export interface SeatSharingViewProps {
   /** navigator.share exists; known only after mount. Shows "Share…". */
   shareSheetAvailable?: boolean;
   onShareSheet?: () => void;
+  /** The primary share button's text; defaults to "Share this seat". */
+  shareLabel?: string;
 }
 
 const appButton =
@@ -219,7 +226,7 @@ function LeaderSharing(props: SeatSharingViewProps) {
       {ui.url ? null : (
         <>
           <button type="button" onClick={props.onShare} disabled={ui.busy} className={primaryButton}>
-            {COPY.share}
+            {props.shareLabel ?? COPY.share}
           </button>
           <p className="mt-2 text-center text-xs text-gray-600">
             {ui.linkOpen ? COPY.newLinkReplaces : COPY.shareHelp}
@@ -284,8 +291,13 @@ export function SeatSharingView(props: SeatSharingViewProps) {
 
 // ─── Requests ───────────────────────────────────────────────────────────────
 
-const post = (url: string, method: "POST" | "DELETE") =>
-  fetch(url, { method, cache: "no-store", credentials: "same-origin" });
+const send = (url: string, method: "POST" | "DELETE", timeoutMs?: number) =>
+  fetch(url, {
+    method,
+    cache: "no-store",
+    credentials: "same-origin",
+    ...(timeoutMs ? { signal: AbortSignal.timeout(timeoutMs) } : {}),
+  });
 
 const errorFor = (status: number): SharingUi["error"] => (status === 429 ? "limited" : "generic");
 
@@ -306,18 +318,21 @@ const failed = (status: number): Partial<SharingUi> =>
 /**
  * The default export's request handlers, separate so tests can drive them
  * without a DOM. `patch` merges into the UI state; `goTo` navigates.
+ * `requestTimeoutMs`: abort each request after this long; an abort lands in the
+ * catch as the generic error. The pop-up sets it; the ticket page doesn't.
  */
 export function sharingRequests(
   ticketId: string,
   patch: (next: Partial<SharingUi>) => void,
   goTo: (href: string) => void = (href) => window.location.assign(href),
+  requestTimeoutMs?: number,
 ) {
   const base = `/api/me/tickets/${encodeURIComponent(ticketId)}`;
   return {
     async share() {
       patch({ busy: true, error: null, copied: false });
       try {
-        const res = await post(`${base}/share`, "POST");
+        const res = await send(`${base}/share`, "POST", requestTimeoutMs);
         if (!res.ok) return patch(failed(res.status));
         const b = (await res.json()) as { url?: unknown };
         if (typeof b.url !== "string") return patch({ busy: false, error: "generic" });
@@ -329,7 +344,7 @@ export function sharingRequests(
     async cancelLink() {
       patch({ busy: true, error: null });
       try {
-        const res = await post(`${base}/share`, "DELETE");
+        const res = await send(`${base}/share`, "DELETE", requestTimeoutMs);
         if (!res.ok) return patch(failed(res.status));
         patch({ busy: false, url: null, linkOpen: false, copied: false });
       } catch {
@@ -339,7 +354,7 @@ export function sharingRequests(
     async giveBack() {
       patch({ busy: true, error: null });
       try {
-        const res = await post(`${base}/give-back`, "POST");
+        const res = await send(`${base}/give-back`, "POST", requestTimeoutMs);
         if (!res.ok) return patch({ ...failed(res.status), confirmingGiveBack: false });
         goTo("/account/tickets");
       } catch {
@@ -349,12 +364,46 @@ export function sharingRequests(
   };
 }
 
-export default function SeatSharing({ ticket }: { ticket: AccountTicket }) {
+export interface SeatSharingProps {
+  ticket: AccountTicket;
+  /** Make the link on mount (the pop-up's Share). Default false. */
+  autoShare?: boolean;
+  /** Told whenever a request starts or settles (the pop-up blocks closing meanwhile). */
+  onBusyChange?: (busy: boolean) => void;
+  shareLabel?: string;
+  /** Abort each request after this many ms (the pop-up's 15 s). Default: never. */
+  requestTimeoutMs?: number;
+}
+
+export default function SeatSharing({
+  ticket,
+  autoShare = false,
+  onBusyChange,
+  shareLabel,
+  requestTimeoutMs,
+}: SeatSharingProps) {
   const [ui, setUi] = useState<SharingUi>(() => initialSharingUi(ticket));
   const inputRef = useRef<HTMLInputElement>(null);
 
   const patch = useCallback((next: Partial<SharingUi>) => setUi((u) => ({ ...u, ...next })), []);
-  const requests = useMemo(() => sharingRequests(ticket.id, patch), [ticket.id, patch]);
+  const requests = useMemo(
+    () => sharingRequests(ticket.id, patch, undefined, requestTimeoutMs),
+    [ticket.id, patch, requestTimeoutMs],
+  );
+
+  // A ref so React 18's strict-mode effect re-run sends one request, not two.
+  const autoRan = useRef(false);
+  useEffect(() => {
+    if (!shouldAutoShare(autoShare, ticket, autoRan.current)) return;
+    autoRan.current = true;
+    void requests.share();
+  }, [autoShare, ticket, requests]);
+
+  const onBusyRef = useRef(onBusyChange);
+  onBusyRef.current = onBusyChange;
+  useEffect(() => {
+    onBusyRef.current?.(ui.busy);
+  }, [ui.busy]);
 
   const onCopy = useCallback(async () => {
     const field = inputRef.current;
@@ -396,6 +445,7 @@ export default function SeatSharing({ ticket }: { ticket: AccountTicket }) {
       isPhone={device.isPhone}
       shareSheetAvailable={device.shareSheetAvailable}
       onShareSheet={onShareSheet}
+      shareLabel={shareLabel}
     />
   );
 }
