@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import type { AccountTicket } from "@/app/api/me/tickets/route";
 import { createClient } from "@/lib/supabase/client";
 import { useAccountDialog } from "@/components/tenant/AccountDialog";
@@ -8,6 +8,7 @@ import { signOutLocal } from "../signOutLocal";
 import { groupTickets, ticketCountLabel, eventDateLabel, type ChipTone, type EventSection, type TicketCardModel } from "./ticketGroups";
 import { TicketIcon } from "./[id]/brandIcons";
 import { linkClass, primaryButton } from "./accountUi";
+import ShareSeatDialog from "./ShareSeatDialog";
 
 // ─── /account/tickets: the buyer's account tickets on this site ─────────────
 //
@@ -69,9 +70,9 @@ export function shareModeFor(t: AccountTicket): ShareMode | null {
 }
 
 const secondaryAction =
-  "flex-1 rounded-lg border border-gray-300 px-3 py-2 text-center text-sm font-medium text-gray-800 hover:bg-gray-50";
+  "flex-1 rounded-lg border border-gray-300 px-3 py-2 text-center text-sm font-medium text-gray-800 hover:bg-gray-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1a6b3c]";
 const primaryAction =
-  "flex-1 rounded-lg bg-[#1a6b3c] px-3 py-2 text-center text-sm font-semibold text-white hover:bg-[#155d33]";
+  "flex-1 rounded-lg bg-[#1a6b3c] px-3 py-2 text-center text-sm font-semibold text-white hover:bg-[#155d33] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1a6b3c]";
 
 /** A dashed rule with a half-circle notch at each edge (the card clips the outer half). */
 function TearLine() {
@@ -112,7 +113,7 @@ function TicketCard({ card, onShare }: { card: TicketCardModel; onShare?: OnShar
         </span>
       </div>
       <div className="px-4 pt-4">
-        <p className={`font-semibold ${muted ? "text-gray-500" : "text-gray-900"}`}>{t.tier}</p>
+        <p className={`break-words font-semibold ${muted ? "text-gray-500" : "text-gray-900"}`}>{t.tier}</p>
         <p className="text-xs text-gray-500">{seatLine}</p>
         {t.attendeeName ? (
           <p className={`truncate text-sm ${muted ? "text-gray-400" : "text-gray-600"}`}>{t.attendeeName}</p>
@@ -127,7 +128,13 @@ function TicketCard({ card, onShare }: { card: TicketCardModel; onShare?: OnShar
               {COPY.viewTicket}
             </a>
             {mode ? (
-              <button type="button" data-share-for={t.id} onClick={() => onShare?.(t.id, mode)} className={primaryAction}>
+              <button
+                type="button"
+                data-share-for={t.id}
+                aria-label={`${mode === "share" ? COPY.share : COPY.manageLink} – ${t.tier}, ${seatLine}`}
+                onClick={() => onShare?.(t.id, mode)}
+                className={primaryAction}
+              >
                 {mode === "share" ? COPY.share : COPY.manageLink}
               </button>
             ) : null}
@@ -150,7 +157,7 @@ function EventSectionView({ section, onShare, level }: { section: EventSection; 
           <img src={section.imageUrl} alt="" className="h-10 w-10 shrink-0 rounded-lg object-cover" />
         ) : null}
         <div className="min-w-0">
-          <Heading className="text-lg font-semibold text-gray-900">{section.eventName}</Heading>
+          <Heading className="break-words text-lg font-semibold text-gray-900">{section.eventName}</Heading>
           {section.dates ? <p className="text-sm text-gray-500">{section.dates}</p> : null}
         </div>
       </div>
@@ -316,6 +323,16 @@ export function refreshedState(prev: TicketListState, next: TicketListState): Ti
   return next.kind === "list" || next.kind === "signedOut" ? next : prev;
 }
 
+function elementFor(attr: "data-share-for" | "data-view-for", id: string): HTMLElement | null {
+  return Array.from(document.querySelectorAll<HTMLElement>(`[${attr}]`)).find((el) => el.getAttribute(attr) === id) ?? null;
+}
+
+/** After the pop-up closes and the list has settled: the card's share button, else View ticket, else the heading. */
+function focusAfterShare(id: string) {
+  const target = elementFor("data-share-for", id) ?? elementFor("data-view-for", id) ?? document.getElementById("tickets-heading");
+  target?.focus();
+}
+
 export default function TicketList() {
   const dialog = useAccountDialog();
   const [state, setState] = useState<TicketListState>({ kind: "loading" });
@@ -342,14 +359,53 @@ export default function TicketList() {
     window.location.assign("/account");
   }, []);
 
+  const [sharing, setSharing] = useState<{ id: string; mode: ShareMode } | null>(null);
+  const [focusId, setFocusId] = useState<string | null>(null);
+  // Bumped on every open and close: only the latest close's refresh may move focus.
+  const refreshSeq = useRef(0);
+
+  const openShare = useCallback((id: string, mode: ShareMode) => {
+    refreshSeq.current += 1;
+    setFocusId(null); // a refresh still in flight from an earlier pop-up must not move focus
+    setSharing({ id, mode });
+  }, []);
+  const closeShare = useCallback(() => {
+    const closed = sharing;
+    setSharing(null);
+    if (!closed) return;
+    const seq = (refreshSeq.current += 1);
+    // Background refresh: the list stays on screen; focus moves once it settles.
+    void loadTicketList().then((next) => {
+      setState((prev) => refreshedState(prev, next));
+      if (seq === refreshSeq.current) setFocusId(closed.id);
+    });
+  }, [sharing]);
+
+  useEffect(() => {
+    if (!focusId || sharing) return;
+    focusAfterShare(focusId);
+    setFocusId(null);
+  }, [focusId, sharing, state]);
+
+  const shared = sharing && state.kind === "list" ? state.tickets.find((t) => t.id === sharing.id) ?? null : null;
+  const sharedLine = shared
+    ? groupTickets(state.kind === "list" ? state.tickets : []).flatMap((s) => s.cards).find((c) => c.ticket.id === shared.id)?.seatLine ?? ""
+    : "";
+
   return (
-    <TicketListView
-      state={state}
-      onRetry={retry}
-      onLogIn={logIn}
-      onLogOut={() => {
-        void logOut();
-      }}
-    />
+    <>
+      <TicketListView
+        state={state}
+        onRetry={retry}
+        onLogIn={logIn}
+        onLogOut={() => {
+          void logOut();
+        }}
+        onShare={openShare}
+      />
+      {sharing && shared ? (
+        <ShareSeatDialog key={shared.id} ticket={shared} seatLine={sharedLine} mode={sharing.mode} onClose={closeShare} />
+      ) : null}
+    </>
   );
 }

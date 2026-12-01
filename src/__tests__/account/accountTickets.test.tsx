@@ -1,4 +1,4 @@
-import { describe, it, expect, vi } from "vitest";
+import { describe, it, expect, vi, afterEach } from "vitest";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -59,6 +59,8 @@ const renderList = (state: TicketListState, onShare?: (id: string, mode: "share"
   renderToStaticMarkup(<TicketListView state={state} onRetry={noop} now={NOW} onShare={onShare} />);
 const LOG_OUT = />Log out<\/button>/;
 const ACCOUNT_LINK = 'href="/account"';
+
+afterEach(() => vi.unstubAllGlobals());
 
 describe("TicketListView (grid)", () => {
   it("loading: English only, no Log out", () => {
@@ -158,6 +160,7 @@ describe("TicketListView (grid)", () => {
     const html = renderList({ kind: "list", tickets: [ticket({ id: "a1", canShare: true })] });
     expect(html).toContain('href="/account/tickets/a1"');
     expect(html).toMatch(/<button type="button" data-share-for="a1"[^>]*>Share<\/button>/);
+    expect(html).toContain('aria-label="Share – VIP, Ticket 1 of 1"');
     expect(html).not.toContain("Manage link");
   });
 
@@ -256,7 +259,6 @@ describe("list helpers", () => {
     expect(await loadTicketList()).toEqual({ kind: "error" });
     stub(new Error("offline"));
     expect(await loadTicketList()).toEqual({ kind: "error" });
-    vi.unstubAllGlobals();
   });
 
   it("readTicketList: the array, or null for anything malformed", async () => {

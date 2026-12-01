@@ -1,0 +1,84 @@
+import { describe, it, expect, vi, afterEach } from "vitest";
+import { readFileSync } from "node:fs";
+import path from "node:path";
+import { renderToStaticMarkup } from "react-dom/server";
+import type { AccountTicket } from "@/app/api/me/tickets/route";
+import { shareCutoffAt } from "@/lib/tickets/exp";
+import ShareSeatDialog, { SHARE_TIMEOUT_MS } from "@/app/(public)/account/tickets/ShareSeatDialog";
+
+// Static render: effects (focus, keys, the auto share) don't run, so this
+// checks structure and that rendering sends nothing.
+
+const MYANMAR = /[က-႟]/;
+const noop = () => {};
+
+function ticket(over: Partial<AccountTicket> = {}): AccountTicket {
+  return {
+    id: "11111111-2222-4333-8444-555555555555",
+    status: "valid",
+    eventId: "intake-1",
+    eventName: "Sky Festival",
+    tier: "VIP",
+    seatNo: 2,
+    attendeeName: null,
+    eventDate: "2026-12-20",
+    endDate: null,
+    bound: true,
+    role: "leader",
+    sharedWith: null,
+    leaderEmail: null,
+    linkOpen: false,
+    canShare: true,
+    canGiveBack: false,
+    shareClosesAt: shareCutoffAt("2026-12-20"),
+    orderRef: "LM-1",
+    eventImageUrl: null,
+    imageUrl: null,
+    ...over,
+  };
+}
+
+afterEach(() => vi.unstubAllGlobals());
+
+describe("ShareSeatDialog", () => {
+  it("a labelled modal dialog: Share this seat once, the tier and seat line, English only", () => {
+    const html = renderToStaticMarkup(
+      <ShareSeatDialog ticket={ticket()} seatLine="Ticket 2 of 3" mode="share" onClose={noop} />,
+    );
+    expect(html).toContain('role="dialog"');
+    expect(html).toContain('aria-modal="true"');
+    expect(html).toContain('aria-labelledby="share-seat-heading"');
+    expect(html).toMatch(/<h2[^>]*id="share-seat-heading"[^>]*>Share this seat<\/h2>/);
+    expect(html.match(/Share this seat/g)).toHaveLength(1);
+    expect(html).toContain("VIP · Ticket 2 of 3");
+    expect(html).toContain('aria-label="Close"');
+    expect(html).not.toMatch(MYANMAR);
+  });
+
+  it("Manage link: Link sent, Cancel link and Make a new link", () => {
+    const html = renderToStaticMarkup(
+      <ShareSeatDialog ticket={ticket({ linkOpen: true })} seatLine="Ticket 2 of 3" mode="manage" onClose={noop} />,
+    );
+    expect(html).toContain("Link sent");
+    expect(html).toContain("Cancel link");
+    expect(html).toContain(">Make a new link<");
+  });
+
+  it("rendering sends no request", () => {
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+    renderToStaticMarkup(<ShareSeatDialog ticket={ticket()} seatLine="Ticket 2 of 3" mode="share" onClose={noop} />);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("times requests out after 15 seconds", () => {
+    expect(SHARE_TIMEOUT_MS).toBe(15_000);
+  });
+
+  it("the source keeps the share URL out of storage, the page URL and logs", () => {
+    const src = readFileSync(path.resolve(process.cwd(), "src/app/(public)/account/tickets/ShareSeatDialog.tsx"), "utf8");
+    expect(src).not.toMatch(/localStorage|sessionStorage|indexedDB/);
+    expect(src).not.toMatch(/history\.(push|replace)State|location\.(hash|search)|router\./);
+    expect(src).not.toMatch(/console\./);
+  });
+});
