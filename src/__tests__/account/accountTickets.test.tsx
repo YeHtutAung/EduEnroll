@@ -46,6 +46,7 @@ function ticket(over: Partial<AccountTicket> = {}): AccountTicket {
     shareClosesAt: null,
     orderRef: "LM-1",
     eventImageUrl: null,
+    imageUrl: null,
     ...over,
   };
 }

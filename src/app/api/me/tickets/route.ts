@@ -56,6 +56,12 @@ export interface AccountTicket {
   orderRef: string;
   /** The event's image (intakes.hero_image_url), or null. */
   eventImageUrl: string | null;
+  /**
+   * The ticket's picture: the tier image (classes.image_url), else the event
+   * image, else the tenant's logo, else null. All are already public on the
+   * event pages.
+   */
+  imageUrl: string | null;
 }
 
 interface Row {
@@ -70,13 +76,13 @@ interface Row {
   first_scan_at: string | null;
   enrollments: { buyer_id: string | null; status: string; enrollment_ref: string | null } | null;
   intakes: { name: string; ticket_protection: boolean; hero_image_url: string | null } | null;
-  classes: { event_date: string | null; end_time: string | null } | null;
+  classes: { event_date: string | null; end_time: string | null; image_url: string | null } | null;
 }
 
 type Read<T> = { data: T | null; error: { code?: string } | null };
 
 const SELECT =
-  "id, status, tier, seat_no, attendee, intake_id, tenant_id, holder_buyer_id, first_scan_at, enrollments!inner(buyer_id, status, enrollment_ref), intakes!inner(name, ticket_protection, hero_image_url), classes(event_date, end_time)";
+  "id, status, tier, seat_no, attendee, intake_id, tenant_id, holder_buyer_id, first_scan_at, enrollments!inner(buyer_id, status, enrollment_ref), intakes!inner(name, ticket_protection, hero_image_url), classes(event_date, end_time, image_url)";
 
 function noStore(res: NextResponse): NextResponse {
   res.headers.set("Cache-Control", "no-store");
@@ -178,6 +184,19 @@ export async function GET(): Promise<NextResponse> {
   // profile: the read above filters deleted_at.
   const masked = (id: string | null | undefined) => maskEmail(id ? emails.get(id) : null);
 
+  // The logo is the last fallback: read only when some ticket has neither a
+  // tier nor an event image. A failed read means no picture, not an error.
+  let logoUrl: string | null = null;
+  if (rows.some((r) => !r.classes?.image_url && !r.intakes?.hero_image_url)) {
+    const { data: tenant, error: tenantError } = (await admin
+      .from("tenants")
+      .select("logo_url")
+      .eq("id", tenantId)
+      .maybeSingle()) as unknown as Read<{ logo_url: string | null }>;
+    if (tenantError) console.error("[me/tickets] logo read failed", tenantError.code ?? "");
+    else logoUrl = tenant?.logo_url || null;
+  }
+
   const nowSec = nowMs / 1000;
   const tickets: AccountTicket[] = rows
     .map((r) => {
@@ -212,6 +231,7 @@ export async function GET(): Promise<NextResponse> {
         // order's own buyer gets it. A seat held from someone else's order never does.
         orderRef: role === "leader" ? (r.enrollments?.enrollment_ref ?? "") : "",
         eventImageUrl: r.intakes?.hero_image_url ?? null,
+        imageUrl: r.classes?.image_url || r.intakes?.hero_image_url || logoUrl || null,
       };
     })
     .sort(

@@ -6,7 +6,7 @@ const t = (over: Partial<AccountTicket>): AccountTicket => ({
   id: "t", status: "valid", eventId: "e1", eventName: "Plan 3 QR Test", tier: "GA", seatNo: 1,
   attendeeName: null, eventDate: "2026-12-20", endDate: null, bound: false, role: "leader",
   sharedWith: null, leaderEmail: null, linkOpen: false, canShare: true, canGiveBack: false,
-  shareClosesAt: null, orderRef: "LM-1", eventImageUrl: null, ...over,
+  shareClosesAt: null, orderRef: "LM-1", eventImageUrl: null, imageUrl: null, ...over,
 });
 
 describe("groupTickets", () => {
