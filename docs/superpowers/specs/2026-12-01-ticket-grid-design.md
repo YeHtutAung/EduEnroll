@@ -83,7 +83,8 @@ Tapping Share or Manage link opens a modal on `/account/tickets`, in a new
 `ShareSeatDialog.tsx` beside `TicketList.tsx`. It copies the log-in dialog's mechanics
 (`AccountDialog.tsx` is left unchanged, since it is wired to log-in only): backdrop click with the
 mousedown guard, Escape and × close it, Tab is trapped in the panel, the body does not scroll
-behind it, focus goes to the panel on open. The panel is `role="dialog"`, `aria-modal="true"`,
+behind it, focus goes to the panel on open. Unlike the log-in dialog it does not restore focus
+itself on close: the list does that (below). The panel is `role="dialog"`, `aria-modal="true"`,
 `aria-labelledby` the heading. Inside: the "Share this seat" heading, the tier and seat line, then
 the existing `SeatSharing` component for that ticket. No new sharing code and no new request:
 
@@ -95,9 +96,14 @@ the existing `SeatSharing` component for that ticket. No new sharing code and no
 - The pop-up can't be closed while a request is in flight (`busy`): ×, Escape and the backdrop do
   nothing until it settles, as the log-in dialog does with `canDismiss`. `SeatSharing` reports its
   busy state through a new optional `onBusyChange?: (busy: boolean) => void`.
+  So that a stalled request can't trap the buyer, the pop-up's requests time out after 15 seconds
+  (`AbortSignal.timeout`) and settle to the existing "Something went wrong. Try again." error. A
+  share that timed out may still have made a link on the server; the refresh on close then shows
+  "Share link sent", which is correct. The ticket page keeps its current requests with no timeout.
 - Closing the pop-up refreshes the list in the background: the same fetch, but the current list
   stays on screen (no loading state) and is swapped when the answer arrives; a failed refresh keeps
-  the old list. Focus then returns to that card's Share or Manage link button, found by ticket id;
+  the old list. Only after the refresh has settled (new list rendered, or old list kept) does the
+  list move focus, by ticket id: to that card's Share or Manage link button, found by ticket id;
   if the card no longer has one, to the card's View ticket link, else to the "Your tickets"
   heading (`tabIndex={-1}`).
 - The share URL lives only in the pop-up's React state and is gone when it closes, as on the
@@ -111,6 +117,9 @@ page is unchanged:
   `shouldAutoShare = (autoShare, t, ran) => autoShare && !ran && t.role === "leader" && t.canShare && !t.linkOpen && t.status === "valid"`.
   A `useRef` holds `alreadyRan`, so React 18's strict-mode remount sends one request.
 - `onBusyChange?` as above.
+- `requestTimeoutMs?: number` (default none). `sharingRequests` takes it as an optional fourth
+  argument and passes `signal: AbortSignal.timeout(ms)` to each fetch when set; an abort lands in
+  the existing `catch` (generic error). The pop-up passes 15000.
 - `shareLabel?: string`, the primary button's text (default "Share this seat"). The pop-up passes
   "Make a new link", so the button never repeats the pop-up's heading.
 
