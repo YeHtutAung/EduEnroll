@@ -69,6 +69,7 @@ interface TicketLoadRow {
   first_scan_at: string | null;
   first_scan_gate: string | null;
   classes?: { event_date: string | null; end_time: string | null } | null;
+  enrollments?: { collected_at: string | null } | null;
 }
 
 // Sets up the by-table mock for the `tickets` table across the route's
@@ -84,6 +85,13 @@ function setupTicketMock(opts: {
   reread?: Record<string, string | null> | null;
 }) {
   let selectCalls = 0;
+  // The route embeds the order's collected mark. A row that doesn't say
+  // otherwise belongs to an order whose physical ticket was not collected.
+  const load =
+    opts.load && !("enrollments" in opts.load)
+      ? { enrollments: { collected_at: null }, ...opts.load }
+      : opts.load;
+  const ticketSelectSpy = vi.fn();
   const updateSpy = vi.fn();
   const updateEqSpy = vi.fn();
   const updateIsSpy = vi.fn();
@@ -92,7 +100,8 @@ function setupTicketMock(opts: {
   mockAdminFrom.mockImplementation((table: string) => {
     if (table !== "tickets") throw new Error(`Unexpected table: ${table}`);
     return {
-      select: vi.fn().mockImplementation(() => {
+      select: vi.fn().mockImplementation((...args: unknown[]) => {
+        ticketSelectSpy(...args);
         selectCalls += 1;
         const isFirstCall = selectCalls === 1;
         const chain: { eq: ReturnType<typeof vi.fn>; single: ReturnType<typeof vi.fn> } = {
@@ -101,7 +110,7 @@ function setupTicketMock(opts: {
         };
         chain.eq.mockReturnValue(chain);
         chain.single.mockResolvedValue({
-          data: isFirstCall ? opts.load : (opts.reread ?? null),
+          data: isFirstCall ? load : (opts.reread ?? null),
           error: isFirstCall ? (opts.loadError ?? null) : null,
         });
         return chain;
@@ -140,7 +149,7 @@ function setupTicketMock(opts: {
     };
   });
 
-  return { updateSpy, updateEqSpy, updateIsSpy, updateOrSpy };
+  return { updateSpy, updateEqSpy, updateIsSpy, updateOrSpy, ticketSelectSpy };
 }
 
 const FUTURE_EXP = "2099-01-01T00:00:00.000Z";
@@ -252,6 +261,47 @@ describe("POST /api/scans", () => {
     // The conditional update must only claim tickets that haven't been scanned yet.
     expect(updateIsSpy).toHaveBeenCalledWith("first_scan_at", null);
     expect(updateSpy).toHaveBeenCalledWith(expect.objectContaining({ first_scan_gate: "Gate-A" }));
+  });
+
+  it("returns 404 and claims nothing when the order's physical ticket was collected", async () => {
+    mockResolveScannerTenant.mockResolvedValue("tenant-1");
+    const { updateSpy, ticketSelectSpy } = setupTicketMock({
+      load: {
+        id: "t1",
+        intake_id: "intake-A",
+        status: "valid",
+        exp: FUTURE_EXP,
+        first_scan_at: null,
+        first_scan_gate: null,
+        enrollments: { collected_at: "2026-12-01T08:00:00.000Z" },
+      },
+      claimed: [{ first_scan_at: "2026-12-01T09:00:00.000Z", first_scan_gate: "Gate-A" }],
+    });
+
+    const res = await POST(makeRequest({ token: tokenFor("t1", "intake-A"), gate: "Gate-A" }));
+    expect(res.status).toBe(404);
+    expect(updateSpy).not.toHaveBeenCalled();
+    expect(String(ticketSelectSpy.mock.calls[0]?.[0] ?? "")).toContain("enrollments(collected_at)");
+  });
+
+  it("returns 404 when the order embed is missing", async () => {
+    mockResolveScannerTenant.mockResolvedValue("tenant-1");
+    const { updateSpy } = setupTicketMock({
+      load: {
+        id: "t1",
+        intake_id: "intake-A",
+        status: "valid",
+        exp: FUTURE_EXP,
+        first_scan_at: null,
+        first_scan_gate: null,
+        enrollments: null,
+      },
+      claimed: [{ first_scan_at: "2026-12-01T09:00:00.000Z", first_scan_gate: "Gate-A" }],
+    });
+
+    const res = await POST(makeRequest({ token: tokenFor("t1", "intake-A"), gate: "Gate-A" }));
+    expect(res.status).toBe(404);
+    expect(updateSpy).not.toHaveBeenCalled();
   });
 
   it("returns 409 with the original scan info when already scanned", async () => {
