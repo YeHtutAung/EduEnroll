@@ -382,7 +382,7 @@ export default function TicketList() {
   // refresh that drops the ticket can't unmount the pop-up mid-request.
   const [sharing, setSharing] = useState<{ ticket: AccountTicket; seatLine: string; mode: ShareMode } | null>(null);
   const [focusId, setFocusId] = useState<string | null>(null);
-  // Bumped on every open and close: only the latest close's refresh may move focus.
+  // Bumped on every open and close: only the latest close's refresh may update the list or move focus.
   const refreshSeq = useRef(0);
 
   const openShare = useCallback(
@@ -407,8 +407,10 @@ export default function TicketList() {
     const seq = (refreshSeq.current += 1);
     // ... and the background refresh may move it again only if that element went away.
     void loadTicketList().then((next) => {
+      // A pop-up opened or closed since: this answer is older than the screen's state, drop it.
+      if (seq !== refreshSeq.current) return;
       setState((prev) => refreshedState(prev, next));
-      if (seq === refreshSeq.current) setFocusId(id);
+      setFocusId(id);
     });
   }, [sharing]);
 
