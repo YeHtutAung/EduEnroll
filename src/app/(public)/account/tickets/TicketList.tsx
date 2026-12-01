@@ -327,7 +327,16 @@ function elementFor(attr: "data-share-for" | "data-view-for", id: string): HTMLE
   return Array.from(document.querySelectorAll<HTMLElement>(`[${attr}]`)).find((el) => el.getAttribute(attr) === id) ?? null;
 }
 
-/** After the pop-up closes and the list has settled: the card's share button, else View ticket, else the heading. */
+/**
+ * After the refresh that follows the pop-up: move focus again only if the
+ * element that had it is gone (focus fell back to the body, or nowhere), so a
+ * late refresh never takes focus from where the buyer moved it.
+ */
+export function shouldRefocus(active: Element | null, body: Element): boolean {
+  return active === null || active === body;
+}
+
+/** On close, and after the refresh if needed: the card's share button, else View ticket, else the heading. */
 function focusAfterShare(id: string) {
   const target = elementFor("data-share-for", id) ?? elementFor("data-view-for", id) ?? document.getElementById("tickets-heading");
   target?.focus();
@@ -359,38 +368,44 @@ export default function TicketList() {
     window.location.assign("/account");
   }, []);
 
-  const [sharing, setSharing] = useState<{ id: string; mode: ShareMode } | null>(null);
+  // The ticket and its seat line are a snapshot taken on open, so a background
+  // refresh that drops the ticket can't unmount the pop-up mid-request.
+  const [sharing, setSharing] = useState<{ ticket: AccountTicket; seatLine: string; mode: ShareMode } | null>(null);
   const [focusId, setFocusId] = useState<string | null>(null);
   // Bumped on every open and close: only the latest close's refresh may move focus.
   const refreshSeq = useRef(0);
 
-  const openShare = useCallback((id: string, mode: ShareMode) => {
-    refreshSeq.current += 1;
-    setFocusId(null); // a refresh still in flight from an earlier pop-up must not move focus
-    setSharing({ id, mode });
-  }, []);
+  const openShare = useCallback(
+    (id: string, mode: ShareMode) => {
+      if (state.kind !== "list") return;
+      const card = groupTickets(state.tickets).flatMap((s) => s.cards).find((c) => c.ticket.id === id);
+      if (!card) return;
+      refreshSeq.current += 1;
+      setFocusId(null); // a refresh still in flight from an earlier pop-up must not move focus
+      setSharing({ ticket: card.ticket, seatLine: card.seatLine, mode });
+    },
+    [state],
+  );
   const closeShare = useCallback(() => {
     const closed = sharing;
     setSharing(null);
     if (!closed) return;
+    const id = closed.ticket.id;
+    // Focus goes back to the card now (the list is still on screen) ...
+    focusAfterShare(id);
     const seq = (refreshSeq.current += 1);
-    // Background refresh: the list stays on screen; focus moves once it settles.
+    // ... and the background refresh may move it again only if that element went away.
     void loadTicketList().then((next) => {
       setState((prev) => refreshedState(prev, next));
-      if (seq === refreshSeq.current) setFocusId(closed.id);
+      if (seq === refreshSeq.current) setFocusId(id);
     });
   }, [sharing]);
 
   useEffect(() => {
     if (!focusId || sharing) return;
-    focusAfterShare(focusId);
+    if (shouldRefocus(document.activeElement, document.body)) focusAfterShare(focusId);
     setFocusId(null);
   }, [focusId, sharing, state]);
-
-  const shared = sharing && state.kind === "list" ? state.tickets.find((t) => t.id === sharing.id) ?? null : null;
-  const sharedLine = shared
-    ? groupTickets(state.kind === "list" ? state.tickets : []).flatMap((s) => s.cards).find((c) => c.ticket.id === shared.id)?.seatLine ?? ""
-    : "";
 
   return (
     <>
@@ -403,8 +418,14 @@ export default function TicketList() {
         }}
         onShare={openShare}
       />
-      {sharing && shared ? (
-        <ShareSeatDialog key={shared.id} ticket={shared} seatLine={sharedLine} mode={sharing.mode} onClose={closeShare} />
+      {sharing ? (
+        <ShareSeatDialog
+          key={sharing.ticket.id}
+          ticket={sharing.ticket}
+          seatLine={sharing.seatLine}
+          mode={sharing.mode}
+          onClose={closeShare}
+        />
       ) : null}
     </>
   );

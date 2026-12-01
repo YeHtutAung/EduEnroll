@@ -444,6 +444,27 @@ describe("sharingRequests", () => {
     }
   });
 
+  it("without AbortSignal.timeout (older in-app browsers): still a signal, aborted when the time is up", async () => {
+    const native = Object.getOwnPropertyDescriptor(AbortSignal, "timeout");
+    Object.defineProperty(AbortSignal, "timeout", { value: undefined, configurable: true, writable: true });
+    vi.useFakeTimers();
+    try {
+      const fetchMock = respond(200, { url: URL_SECRET });
+      vi.stubGlobal("fetch", fetchMock);
+      const t = ticket({ canShare: true });
+      let ui = initialSharingUi(t);
+      await sharingRequests(t.id, (next) => (ui = { ...ui, ...next }), undefined, 15000).share();
+      const signal = ((fetchMock.mock.calls[0] as unknown[])[1] as RequestInit).signal;
+      expect(signal).toBeInstanceOf(AbortSignal);
+      expect(signal?.aborted).toBe(false);
+      vi.advanceTimersByTime(15000);
+      expect(signal?.aborted).toBe(true);
+    } finally {
+      vi.useRealTimers();
+      if (native) Object.defineProperty(AbortSignal, "timeout", native);
+    }
+  });
+
   it("a timed-out request settles to the generic error", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => { throw new DOMException("timed out", "TimeoutError"); }));
     const t = ticket({ canShare: true });

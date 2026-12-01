@@ -103,14 +103,14 @@ export default function ShareSeatDialog({
         aria-modal="true"
         aria-labelledby="share-seat-heading"
         tabIndex={-1}
-        className="relative max-h-[90vh] w-full max-w-md overflow-y-auto rounded-2xl bg-white p-6 shadow-xl outline-none"
+        className="relative max-h-[90dvh] overscroll-contain w-full max-w-md overflow-y-auto rounded-2xl bg-white p-6 shadow-xl outline-none"
       >
         <button
           type="button"
           aria-label={COPY.close}
           onClick={close}
           disabled={busy}
-          className="absolute right-3 top-3 rounded p-1 text-xl leading-none text-gray-500 hover:text-gray-900 disabled:opacity-30"
+          className="absolute right-1 top-1 flex h-11 w-11 items-center justify-center rounded text-xl leading-none text-gray-500 hover:text-gray-900 disabled:opacity-30"
         >
           ×
         </button>

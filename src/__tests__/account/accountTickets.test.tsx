@@ -9,6 +9,7 @@ import {
   loadTicketList,
   readTicketList,
   refreshedState,
+  shouldRefocus,
   signInHref,
   type TicketListState,
 } from "@/app/(public)/account/tickets/TicketList";
@@ -244,6 +245,14 @@ describe("list helpers", () => {
     expect(refreshedState(prev, next)).toBe(next);
     expect(refreshedState(prev, { kind: "signedOut" })).toEqual({ kind: "signedOut" });
     expect(refreshedState(prev, { kind: "error" })).toBe(prev);
+  });
+
+  it("shouldRefocus: only when focus fell back to the body or nowhere", () => {
+    const body = { tagName: "BODY" } as unknown as Element;
+    const button = { tagName: "BUTTON" } as unknown as Element;
+    expect(shouldRefocus(null, body)).toBe(true);
+    expect(shouldRefocus(body, body)).toBe(true);
+    expect(shouldRefocus(button, body)).toBe(false);
   });
 
   it("loadTicketList: 200 → list, 401 → signed out, 500 / bad body / network → error", async () => {

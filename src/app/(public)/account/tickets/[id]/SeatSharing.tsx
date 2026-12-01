@@ -300,16 +300,30 @@ export function SeatSharingView(props: SeatSharingViewProps) {
 
 // ─── Requests ───────────────────────────────────────────────────────────────
 
-const send = (url: string, method: "POST" | "DELETE", timeoutMs?: number) =>
-  fetch(url, {
+/**
+ * An abort signal that fires `ms` after the request starts. The deadline covers
+ * the whole request, body read included; a timer that fires after the request
+ * finished aborts nothing that is still running.
+ */
+function timeoutSignal(ms: number): AbortSignal | undefined {
+  if (typeof AbortSignal === "undefined") return undefined;
+  if (typeof AbortSignal.timeout === "function") return AbortSignal.timeout(ms);
+  // Older in-app browsers lack AbortSignal.timeout.
+  if (typeof AbortController === "undefined") return undefined;
+  const controller = new AbortController();
+  setTimeout(() => controller.abort(), ms);
+  return controller.signal;
+}
+
+const send = (url: string, method: "POST" | "DELETE", timeoutMs?: number) => {
+  const signal = timeoutMs ? timeoutSignal(timeoutMs) : undefined;
+  return fetch(url, {
     method,
     cache: "no-store",
     credentials: "same-origin",
-    // Older in-app browsers lack AbortSignal.timeout: send without a timeout there.
-    ...(timeoutMs && typeof AbortSignal !== "undefined" && typeof AbortSignal.timeout === "function"
-      ? { signal: AbortSignal.timeout(timeoutMs) }
-      : {}),
+    ...(signal ? { signal } : {}),
   });
+};
 
 const errorFor = (status: number): SharingUi["error"] => (status === 429 ? "limited" : "generic");
 

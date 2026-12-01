@@ -52,6 +52,8 @@ describe("ShareSeatDialog", () => {
     expect(html.match(/Share this seat/g)).toHaveLength(1);
     expect(html).toContain("VIP · Ticket 2 of 3");
     expect(html).toContain('aria-label="Close"');
+    expect(html).toMatch(/<button[^>]*aria-label="Close"[^>]*class="[^"]*\bh-11 w-11\b/);
+    expect(html).toContain("max-h-[90dvh] overscroll-contain");
     expect(html).not.toMatch(MYANMAR);
   });
 
