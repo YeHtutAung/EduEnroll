@@ -215,6 +215,12 @@ async function main() {
     process.exit(1);
   }
   const keyOf = (r: ComplimentaryRow) => resolved.keys.get(r.line)!;
+  // Only the orders matched to lines must be confirmed: a candidate under the
+  // other key may be someone else's order (e.g. a rejected sharer) and is left alone.
+  for (const r of rows) {
+    const o = existing.get(keyOf(r));
+    if (o && o.status !== "confirmed") fail(`Line ${r.line}: ${o.enrollment_ref} is ${o.status}, not confirmed. Check it by hand.`);
+  }
   const toCreate = rows.filter((r) => !existing.has(keyOf(r)));
 
   // An order waiting for its line is repaired on the tier its seat came from.
@@ -327,7 +333,12 @@ async function main() {
       }
       await issueTicketsForEnrollment(order.id);
     }
-    const ticketless = await ordersWithoutTickets(Array.from(existing.values()).map((o) => o.id));
+    // The orders of the listed people only, not every candidate looked up.
+    const listed = rows.flatMap((r) => {
+      const o = existing.get(keyOf(r));
+      return o ? [o.id] : [];
+    });
+    const ticketless = await ordersWithoutTickets(listed);
     if (ticketless.length) fail(`No ticket was issued for: ${ticketless.join(", ")}`);
     console.log(`Tickets: every order in the list has its ticket.`);
   }
@@ -578,7 +589,6 @@ async function loadOrders(keys: string[]): Promise<Map<string, Order>> {
     };
     if (error || !data) fail(`Order lookup failed: ${error?.message ?? "no data"}`);
     for (const { enrollment_items, form_data, attendees, ...o } of data) {
-      if (o.status !== "confirmed") fail(`${o.enrollment_ref} (${o.idempotency_key}) is ${o.status}, not confirmed. Check it by hand.`);
       // The recorded tier; an order made before it was recorded falls back to
       // its runner's tier, which createOrder set from the same reserved class.
       const recorded = form_data?.[RESERVED_TIER_KEY];
