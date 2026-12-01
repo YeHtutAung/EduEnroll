@@ -6,7 +6,7 @@
 // Run with (the env file decides WHICH database and mail account are used):
 //   node --env-file=.env.local --experimental-strip-types --import ./scripts/lib/register-alias.mjs \
 //     scripts/issue-complimentary-tickets.ts <tenant-subdomain> <intake-slug> <list.csv> \
-//     --tier "5KM=Early Bird - 5KM" --tier "10KM=Early Bird - 10KM" [--apply] [--send] [--delay-ms 600]
+//     --tier "5KM=Early Bird - 5KM" --tier "10KM=Early Bird - 10KM" [--apply] [--send] [--shared-email] [--standard-email] [--delay-ms 600]
 //
 // The list is a CSV with the columns name, phone, email, distance, size (any
 // order, extra columns ignored). Every line is checked before anything is
@@ -20,6 +20,20 @@
 //            after a send, and a set order is skipped).
 // Re-running is safe: an order is found again by its idempotency key
 // (comp:<intake>:<email>), so nobody gets a second free ticket.
+//
+// OPTIONS for lists that are not plain giveaways:
+//   --shared-email    lets different people on the list share one email: each
+//                     gets their own order, keyed comp:<intake>:<email>:<name>
+//                     (the plain key when only one person uses the email),
+//                     and both emails go to that inbox. A re-run finds each
+//                     person's order under either key, so adding or dropping
+//                     a sharer later is safe. An existing order whose name
+//                     matches nobody on the list for that email stops the run
+//                     rather than guess. The same email and name twice stops.
+//   --standard-email  sends the usual "your payment has been verified" email
+//                     instead of "your free ticket is confirmed", e.g. for
+//                     tickets a company paid for outside the site. The order
+//                     line is still priced 0 either way.
 //
 // Each order is a confirmed cart order with one enrollment_items line priced
 // 0, so Sales Analytics counts the ticket but no revenue. It takes a seat from
@@ -40,6 +54,7 @@ import { loadEventEmailImages } from "@/server/notifications/eventEmailImages";
 import {
   complimentaryKey,
   parseComplimentaryRows,
+  resolveComplimentaryKeys,
   parseCsv,
   type ComplimentaryRow,
 } from "@/lib/complimentary/rows";
@@ -52,6 +67,7 @@ type Order = {
   idempotency_key: string;
   status: string;
   status_notified_at: string | null;
+  student_name_en: string;
   /** A run stopped between inserting the order and its line (see repairLine). */
   missingLine?: boolean;
   /** The tier its seat was taken from (RESERVED_TIER_KEY), for a repair. */
@@ -73,6 +89,8 @@ async function main() {
   const values = (name: string) => args.flatMap((a, i) => (a === name && args[i + 1] ? [args[i + 1]] : []));
   const apply = args.includes("--apply");
   const send = args.includes("--send");
+  const sharedEmail = args.includes("--shared-email");
+  const standardEmail = args.includes("--standard-email");
   const delayMs = Number(values("--delay-ms")[0] ?? 600);
   const valued = new Set(["--tier", "--delay-ms"]);
   const positional = args.filter((a, i) => !a.startsWith("--") && !valued.has(args[i - 1]));
@@ -88,7 +106,7 @@ async function main() {
   if (!tenantSlug || !intakeSlug || !csvPath || tiers.size === 0 || !Number.isFinite(delayMs) || delayMs < 0) {
     fail(
       "Usage: issue-complimentary-tickets.ts <tenant-subdomain> <intake-slug> <list.csv> " +
-        '--tier "<distance>=<tier level>" [--tier ...] [--apply] [--send] [--delay-ms 600]',
+        '--tier "<distance>=<tier level>" [--tier ...] [--apply] [--send] [--shared-email] [--standard-email] [--delay-ms 600]',
     );
   }
 
@@ -162,7 +180,7 @@ async function main() {
   } catch (err) {
     fail(`${(err as Error).message} Nothing was written.`);
   }
-  const parsed = parseComplimentaryRows(records, tiers, sizes);
+  const parsed = parseComplimentaryRows(records, tiers, sizes, { sharedEmail });
   if (!parsed.ok) {
     console.error(`The list has ${parsed.errors.length} problem(s). Nothing was written.`);
     for (const e of parsed.errors) console.error(`  ${e}`);
@@ -182,8 +200,27 @@ async function main() {
     return checked.attendees;
   };
 
-  const existing = await loadOrders(rows.map((r) => complimentaryKey(intake.id, r.email)));
-  const toCreate = rows.filter((r) => !existing.has(complimentaryKey(intake.id, r.email)));
+  // A person's order may sit under the plain or the named key, depending on
+  // whether their email was shared on the run that made it; look up both and
+  // let resolveComplimentaryKeys pick, so a re-run never makes a second one.
+  const candidateKeys = new Set(
+    rows.flatMap((r) => [complimentaryKey(intake.id, r.email), complimentaryKey(intake.id, r.email, r.name)]),
+  );
+  const existing = await loadOrders(Array.from(candidateKeys));
+  const resolved = resolveComplimentaryKeys(rows, intake.id, existing, sharedEmail);
+  if (!resolved.ok) {
+    console.error(`${resolved.errors.length} existing order(s) do not match the list. Nothing was written.`);
+    for (const e of resolved.errors) console.error(`  ${e}`);
+    process.exit(1);
+  }
+  const keyOf = (r: ComplimentaryRow) => resolved.keys.get(r.line)!;
+  // Only the orders matched to lines must be confirmed: a candidate under the
+  // other key may be someone else's order (e.g. a rejected sharer) and is left alone.
+  for (const r of rows) {
+    const o = existing.get(keyOf(r));
+    if (o && o.status !== "confirmed") fail(`Line ${r.line}: ${o.enrollment_ref} is ${o.status}, not confirmed. Check it by hand.`);
+  }
+  const toCreate = rows.filter((r) => !existing.has(keyOf(r)));
 
   // An order waiting for its line is repaired on the tier its seat came from.
   // If the list now maps that person to another tier, stop before any write:
@@ -192,7 +229,7 @@ async function main() {
   const levelById = new Map(classRows.map((c) => [c.id, c.level]));
   const tierProblems: string[] = [];
   for (const r of rows) {
-    const order = existing.get(complimentaryKey(intake.id, r.email));
+    const order = existing.get(keyOf(r));
     if (!order?.missingLine) continue;
     const reserved = order.reservedClassId;
     if (!reserved || !levelById.has(reserved)) {
@@ -231,7 +268,7 @@ async function main() {
     console.log(`Seats:  "${level}" ${c.seat_remaining} left, takes ${n}${c.status !== "open" ? ` (tier is ${c.status})` : ""}`);
   }
   for (const r of rows) {
-    const order = existing.get(complimentaryKey(intake.id, r.email));
+    const order = existing.get(keyOf(r));
     const state = !order
       ? "new"
       : order.missingLine
@@ -255,7 +292,7 @@ async function main() {
       if (buyer.phone) fd[buyer.phone] = row.phone;
       if (buyer.email) fd[buyer.email] = row.email;
       const columns = buildEnrollmentUpdatePayload(fd, new Map(fields.map((f) => [f.field_key, f.field_type])));
-      const key = complimentaryKey(intake.id, row.email);
+      const key = keyOf(row);
       try {
         const order = await createOrder(c, {
           tenant_id: tenant.id,
@@ -281,7 +318,7 @@ async function main() {
 
     // Also repairs an order a previous run created but could not finish.
     for (const row of rows) {
-      const order = existing.get(complimentaryKey(intake.id, row.email));
+      const order = existing.get(keyOf(row));
       if (!order) continue;
       if (order.missingLine) {
         // The tier its seat came from, checked against the list above.
@@ -295,7 +332,12 @@ async function main() {
       }
       await issueTicketsForEnrollment(order.id);
     }
-    const ticketless = await ordersWithoutTickets(Array.from(existing.values()).map((o) => o.id));
+    // The orders of the listed people only, not every candidate looked up.
+    const listed = rows.flatMap((r) => {
+      const o = existing.get(keyOf(r));
+      return o ? [o.id] : [];
+    });
+    const ticketless = await ordersWithoutTickets(listed);
     if (ticketless.length) fail(`No ticket was issued for: ${ticketless.join(", ")}`);
     console.log(`Tickets: every order in the list has its ticket.`);
   }
@@ -307,7 +349,7 @@ async function main() {
     const unmarked: string[] = [];
     let sent = 0;
     const queue = rows.flatMap((row) => {
-      const order = existing.get(complimentaryKey(intake.id, row.email));
+      const order = existing.get(keyOf(row));
       if (!order) {
         console.log(`  not created yet, not emailed: line ${row.line}`);
         return [];
@@ -320,7 +362,7 @@ async function main() {
         const attachment = await buildEticketEmailAttachment(order.id);
         if (!attachment) throw new Error("no valid ticket to attach");
         const content = enrollmentApprovedEmail({
-          complimentary: true,
+          complimentary: !standardEmail,
           studentName: row.name,
           enrollmentRef: order.enrollment_ref,
           classLevel: row.tierLevel,
@@ -391,7 +433,7 @@ async function createOrder(c: Klass, insert: Record<string, unknown>): Promise<O
   const { data: order, error } = (await supabase
     .from("enrollments")
     .insert(insert as never)
-    .select("id, enrollment_ref, idempotency_key, status, status_notified_at")
+    .select("id, enrollment_ref, idempotency_key, student_name_en, status, status_notified_at")
     .single()) as { data: Order | null; error: { code?: string; message: string } | null };
   if (error || !order) {
     // 23505 on the idempotency key: an overlapping run created this person's
@@ -535,7 +577,7 @@ async function loadOrders(keys: string[]): Promise<Map<string, Order>> {
   for (let i = 0; i < keys.length; i += 100) {
     const { data, error } = (await supabase
       .from("enrollments")
-      .select("id, enrollment_ref, idempotency_key, status, status_notified_at, form_data, attendees, enrollment_items(id)")
+      .select("id, enrollment_ref, idempotency_key, student_name_en, status, status_notified_at, form_data, attendees, enrollment_items(id)")
       .in("idempotency_key", keys.slice(i, i + 100))) as {
       data: (Order & {
         enrollment_items: { id: string }[] | null;
@@ -546,7 +588,6 @@ async function loadOrders(keys: string[]): Promise<Map<string, Order>> {
     };
     if (error || !data) fail(`Order lookup failed: ${error?.message ?? "no data"}`);
     for (const { enrollment_items, form_data, attendees, ...o } of data) {
-      if (o.status !== "confirmed") fail(`${o.enrollment_ref} (${o.idempotency_key}) is ${o.status}, not confirmed. Check it by hand.`);
       // The recorded tier; an order made before it was recorded falls back to
       // its runner's tier, which createOrder set from the same reserved class.
       const recorded = form_data?.[RESERVED_TIER_KEY];
