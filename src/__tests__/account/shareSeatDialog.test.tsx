@@ -4,7 +4,8 @@ import path from "node:path";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { AccountTicket } from "@/app/api/me/tickets/route";
 import { shareCutoffAt } from "@/lib/tickets/exp";
-import ShareSeatDialog, { SHARE_TIMEOUT_MS } from "@/app/(public)/account/tickets/ShareSeatDialog";
+import ShareSeatDialog, { SHARE_TIMEOUT_MS, shareStatusText } from "@/app/(public)/account/tickets/ShareSeatDialog";
+import { withLinkOpen } from "@/app/(public)/account/tickets/TicketList";
 
 // Static render: effects (focus, keys, the auto share) don't run, so this
 // checks structure and that rendering sends nothing.
@@ -77,10 +78,49 @@ describe("ShareSeatDialog", () => {
     expect(SHARE_TIMEOUT_MS).toBe(15_000);
   });
 
-  it("the source keeps the share URL out of storage, the page URL and logs", () => {
-    const src = readFileSync(path.resolve(process.cwd(), "src/app/(public)/account/tickets/ShareSeatDialog.tsx"), "utf8");
-    expect(src).not.toMatch(/localStorage|sessionStorage|indexedDB/);
-    expect(src).not.toMatch(/history\.(push|replace)State|location\.(hash|search)|router\./);
-    expect(src).not.toMatch(/console\./);
+  it.each(["ShareSeatDialog.tsx", "[id]/SeatSharing.tsx"])(
+    "%s keeps the share URL out of storage, the page URL and logs",
+    (file) => {
+      const src = readFileSync(path.resolve(process.cwd(), "src/app/(public)/account/tickets", file), "utf8");
+      expect(src).not.toMatch(/localStorage|sessionStorage|indexedDB/);
+      expect(src).not.toMatch(/history\.(push|replace)State|location\.(hash|search)|router\./);
+      expect(src).not.toMatch(/console\./);
+    },
+  );
+
+  it("has a screen-reader status line, empty on open", () => {
+    const html = renderToStaticMarkup(
+      <ShareSeatDialog ticket={ticket({ linkOpen: true })} seatLine="Ticket 2 of 3" mode="manage" onClose={noop} />,
+    );
+    expect(html).toMatch(/<p role="status" class="sr-only"><\/p>/);
+  });
+});
+
+describe("shareStatusText", () => {
+  it("waits while busy, says Link ready only after a request made a link", () => {
+    expect(shareStatusText(true, false, false)).toBe("Please wait…");
+    expect(shareStatusText(true, true, true)).toBe("Please wait…");
+    expect(shareStatusText(false, true, false)).toBe("");
+    expect(shareStatusText(false, true, true)).toBe("Link ready");
+    expect(shareStatusText(false, false, true)).toBe("");
+  });
+});
+
+describe("withLinkOpen (on close, before the refresh)", () => {
+  const a = ticket({ id: "a", linkOpen: false });
+  const b = ticket({ id: "b", linkOpen: false });
+
+  it("marks the closed ticket's link open, so its card shows Manage link and can't auto-share", () => {
+    const next = withLinkOpen({ kind: "list", tickets: [a, b] }, "a", true);
+    expect(next).toEqual({ kind: "list", tickets: [{ ...a, linkOpen: true }, b] });
+  });
+
+  it("marks it closed after Cancel link", () => {
+    const next = withLinkOpen({ kind: "list", tickets: [{ ...a, linkOpen: true }] }, "a", false);
+    expect(next).toEqual({ kind: "list", tickets: [a] });
+  });
+
+  it("leaves non-list states alone", () => {
+    expect(withLinkOpen({ kind: "loading" }, "a", true)).toEqual({ kind: "loading" });
   });
 });

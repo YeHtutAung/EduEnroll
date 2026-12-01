@@ -16,7 +16,19 @@ import SeatSharing from "./[id]/SeatSharing";
 
 export const SHARE_TIMEOUT_MS = 15_000;
 
-const COPY = { heading: "Share this seat", newLink: "Make a new link", close: "Close" } as const;
+const COPY = {
+  heading: "Share this seat",
+  newLink: "Make a new link",
+  close: "Close",
+  working: "Please wait…",
+  linkReady: "Link ready",
+} as const;
+
+/** The screen-reader status line: waiting while a request runs, then "Link ready" when one made a link. */
+export function shareStatusText(busy: boolean, linkOpen: boolean, settledOnce: boolean): string {
+  if (busy) return COPY.working;
+  return settledOnce && linkOpen ? COPY.linkReady : "";
+}
 
 const FOCUSABLE =
   'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
@@ -30,21 +42,31 @@ export default function ShareSeatDialog({
   ticket: AccountTicket;
   seatLine: string;
   mode: "share" | "manage";
-  onClose: () => void;
+  /** Called with whether a link is open now, so the list can show Manage link before its refresh lands. */
+  onClose: (linkOpen: boolean) => void;
 }) {
   const panelRef = useRef<HTMLDivElement>(null);
   const downOnBackdrop = useRef(false);
   const busyRef = useRef(false);
   const [busy, setBusy] = useState(false);
+  const linkOpenRef = useRef(ticket.linkOpen);
+  const [linkOpen, setLinkOpen] = useState(ticket.linkOpen);
+  // A request has run and settled in this pop-up (so "Link ready" is news, not the state on open).
+  const [settledOnce, setSettledOnce] = useState(false);
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
 
   const close = useCallback(() => {
-    if (!busyRef.current) onCloseRef.current();
+    if (!busyRef.current) onCloseRef.current(linkOpenRef.current);
   }, []);
   const onBusyChange = useCallback((b: boolean) => {
+    if (busyRef.current && !b) setSettledOnce(true);
     busyRef.current = b;
     setBusy(b);
+  }, []);
+  const onLinkOpenChange = useCallback((open: boolean) => {
+    linkOpenRef.current = open;
+    setLinkOpen(open);
   }, []);
 
   useEffect(() => {
@@ -120,10 +142,14 @@ export default function ShareSeatDialog({
         <p className="mt-1 text-sm text-gray-500">
           {ticket.tier} · {seatLine}
         </p>
+        <p role="status" className="sr-only">
+          {shareStatusText(busy, linkOpen, settledOnce)}
+        </p>
         <SeatSharing
           ticket={ticket}
           autoShare={mode === "share"}
           onBusyChange={onBusyChange}
+          onLinkOpenChange={onLinkOpenChange}
           shareLabel={COPY.newLink}
           requestTimeoutMs={SHARE_TIMEOUT_MS}
         />

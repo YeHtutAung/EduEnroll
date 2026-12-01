@@ -396,6 +396,8 @@ export interface SeatSharingProps {
   autoShare?: boolean;
   /** Told whenever a request starts or settles (the pop-up blocks closing meanwhile). */
   onBusyChange?: (busy: boolean) => void;
+  /** Told whether a link is open, on mount and after each change (the pop-up passes it to the list on close). */
+  onLinkOpenChange?: (open: boolean) => void;
   shareLabel?: string;
   /** Abort each request after this many ms (the pop-up's 15 s). Default: never. */
   requestTimeoutMs?: number;
@@ -405,6 +407,7 @@ export default function SeatSharing({
   ticket,
   autoShare = false,
   onBusyChange,
+  onLinkOpenChange,
   shareLabel,
   requestTimeoutMs,
 }: SeatSharingProps) {
@@ -430,6 +433,11 @@ export default function SeatSharing({
   useEffect(() => {
     onBusyRef.current?.(ui.busy);
   }, [ui.busy]);
+  const onLinkOpenRef = useRef(onLinkOpenChange);
+  onLinkOpenRef.current = onLinkOpenChange;
+  useEffect(() => {
+    onLinkOpenRef.current?.(ui.linkOpen);
+  }, [ui.linkOpen]);
 
   const onCopy = useCallback(async () => {
     const field = inputRef.current;

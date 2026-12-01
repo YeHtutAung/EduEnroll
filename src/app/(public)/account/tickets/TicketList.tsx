@@ -323,6 +323,16 @@ export function refreshedState(prev: TicketListState, next: TicketListState): Ti
   return next.kind === "list" || next.kind === "signedOut" ? next : prev;
 }
 
+/**
+ * On close, before the refresh: the closed ticket shows the link state the
+ * pop-up ended with, so a failed or slow refresh can't leave a stale Share
+ * that would auto-make a new link and break the one already sent.
+ */
+export function withLinkOpen(state: TicketListState, id: string, linkOpen: boolean): TicketListState {
+  if (state.kind !== "list") return state;
+  return { ...state, tickets: state.tickets.map((t) => (t.id === id ? { ...t, linkOpen } : t)) };
+}
+
 function elementFor(attr: "data-share-for" | "data-view-for", id: string): HTMLElement | null {
   return Array.from(document.querySelectorAll<HTMLElement>(`[${attr}]`)).find((el) => el.getAttribute(attr) === id) ?? null;
 }
@@ -386,11 +396,12 @@ export default function TicketList() {
     },
     [state],
   );
-  const closeShare = useCallback(() => {
+  const closeShare = useCallback((linkOpen: boolean) => {
     const closed = sharing;
     setSharing(null);
     if (!closed) return;
     const id = closed.ticket.id;
+    setState((prev) => withLinkOpen(prev, id, linkOpen));
     // Focus goes back to the card now (the list is still on screen) ...
     focusAfterShare(id);
     const seq = (refreshSeq.current += 1);
