@@ -11,6 +11,7 @@ import { mm } from "@/lib/mm-labels";
 import { formatCurrencySimple, resolveEmailFromFormData } from "@/lib/utils";
 import EmailTypoHint from "@/components/enrollment/EmailTypoHint";
 import type { EnrollmentStatus, Intake, JlptLevel, PaymentStatus } from "@/types/database";
+import PhysicalTicketCollected, { CollectedBadge, type CollectedState } from "./PhysicalTicketCollected";
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
@@ -31,6 +32,9 @@ interface StudentRow {
   telegram_linked: boolean;
   telegram_phone: string | null;
   telegram_channel_name: string | null;
+  /** Physical ticket handed over for the whole order. Not the order or payment status. */
+  collected_at?: string | null;
+  collected_by_name?: string | null;
   /** Per-ticket answers (runner name, jersey size…), one row per ticket. */
   runners?: RunnerRow[];
 }
@@ -58,6 +62,8 @@ interface StudentDetail {
   form_fields: FormFieldDef[];
   status: EnrollmentStatus;
   enrolled_at: string;
+  collected_at?: string | null;
+  collected_by_name?: string | null;
   class_level: string | null;
   intake_name: string | null;
   fee_amount: number | null;
@@ -91,6 +97,8 @@ interface Filters {
   search: string;
   telegram: string;
   channel: string;
+  /** "yes" | "no" | "": physical ticket collected or not. */
+  collected: string;
 }
 
 interface ChannelOption {
@@ -163,6 +171,7 @@ function buildQS(filters: Filters, page: number): string {
   if (filters.search)   p.set("search", filters.search.trim());
   if (filters.telegram) p.set("telegram", filters.telegram);
   if (filters.channel)  p.set("channel", filters.channel);
+  if (filters.collected) p.set("collected", filters.collected);
   return p.toString();
 }
 
@@ -201,9 +210,11 @@ function RowSkeleton({ cols }: { cols: number }) {
 function StudentDetailModal({
   row,
   onClose,
+  onCollectedChange,
 }: {
   row: StudentRow;
   onClose: () => void;
+  onCollectedChange?: (state: CollectedState) => void;
 }) {
   const tl = useTenantLabels();
   const toast = useToast();
@@ -300,6 +311,7 @@ function StudentDetailModal({
               )}
             </div>
             <div className="ml-auto flex items-center gap-2 shrink-0">
+              {detail?.collected_at && <CollectedBadge />}
               <StatusBadge status={row.status} />
               <button
                 onClick={onClose}
@@ -456,6 +468,21 @@ function StudentDetailModal({
                         : "—"
                     }
                   />
+
+                  {/* Physical ticket hand-over (events only) */}
+                  {!isLanguageSchool && (
+                    <PhysicalTicketCollected
+                      enrollmentId={row.enrollment_id}
+                      orderStatus={detail.status}
+                      collectedAt={detail.collected_at ?? null}
+                      collectedByName={detail.collected_by_name ?? null}
+                      canUndo={role === "owner"}
+                      onChange={(state) => {
+                        setDetail((prev) => (prev ? { ...prev, ...state } : prev));
+                        onCollectedChange?.(state);
+                      }}
+                    />
+                  )}
 
                   {/* Payment block */}
                   {detail.payment ? (
@@ -846,6 +873,7 @@ export default function StudentsPage() {
     search: "",
     telegram: "",
     channel: "",
+    collected: "",
   });
   const [searchInput, setSearchInput] = useState(""); // debounced separately
   const [page, setPage] = useState(1);
@@ -985,6 +1013,7 @@ export default function StudentsPage() {
         if (filters.search && filters.search.trim()) p.set("search", filters.search.trim());
         if (filters.telegram) p.set("telegram", filters.telegram);
         if (filters.channel)  p.set("channel", filters.channel);
+        if (filters.collected) p.set("collected", filters.collected);
         const res = await fetch(`/api/admin/students?${p.toString()}`);
         if (!res.ok) throw new Error(`${res.status}`);
         const json = await res.json();
@@ -1011,9 +1040,18 @@ export default function StudentsPage() {
         `${tl.fee} (${tl.currency})`,
         tl.intake,
         "Status",
+        // Physical ticket hand-over (events only): when, and by whom.
+        ...(isLanguageSchool ? [] : ["Collected", "Collected by"]),
         "Date",
         "Time",
       ];
+      const collectedCells = (s: StudentRow): (string | null)[] =>
+        isLanguageSchool
+          ? []
+          : s.collected_at
+            ? [`${fmtDateMMT(s.collected_at)} ${fmtTimeMMT(s.collected_at)}`, s.collected_by_name ?? ""]
+            : ["", ""];
+      const emptyCollectedCells = isLanguageSchool ? [] : [null, null];
 
       const wsData: (string | number | null)[][] = [headers];
       let rowNum = 0;
@@ -1037,6 +1075,7 @@ export default function StudentsPage() {
                 ci.subtotal,
                 s.intake_name,
                 s.status,
+                ...collectedCells(s),
                 fmtDateMMT(s.enrolled_at),
                 fmtTimeMMT(s.enrolled_at),
               ]);
@@ -1046,7 +1085,7 @@ export default function StudentsPage() {
                 ci.class_level,
                 ci.quantity,
                 ci.subtotal,
-                null, null, null, null,
+                null, null, ...emptyCollectedCells, null, null,
               ]);
             }
           });
@@ -1060,6 +1099,7 @@ export default function StudentsPage() {
             s.fee_amount,
             s.intake_name,
             s.status,
+            ...collectedCells(s),
             fmtDateMMT(s.enrolled_at),
             fmtTimeMMT(s.enrolled_at),
           ]);
@@ -1078,6 +1118,7 @@ export default function StudentsPage() {
         { wch: 14 }, // Fee
         { wch: 16 }, // Intake
         { wch: 20 }, // Status
+        ...(isLanguageSchool ? [] : [{ wch: 18 }, { wch: 20 }]), // Collected, Collected by
         { wch: 14 }, // Date
         { wch: 10 }, // Time
       ];
@@ -1305,10 +1346,23 @@ export default function StudentsPage() {
               <option value="none">No Channel</option>
             </select>
           )}
+
+          {/* Physical ticket collected (events only) */}
+          {!isLanguageSchool && (
+            <select
+              value={filters.collected}
+              onChange={(e) => setFilter("collected", e.target.value)}
+              className="border border-gray-200 rounded-xl px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-[#1a3f8a] bg-white text-gray-700"
+            >
+              <option value="">Ticket: All</option>
+              <option value="yes">Ticket: Collected</option>
+              <option value="no">Ticket: Not collected</option>
+            </select>
+          )}
         </div>
 
         {/* Active filter chips + clear */}
-        {(filters.intakeId || filters.level || filters.status || filters.search || filters.telegram || filters.channel) && (
+        {(filters.intakeId || filters.level || filters.status || filters.search || filters.telegram || filters.channel || filters.collected) && (
           <div className="flex items-center gap-2 mt-3 flex-wrap">
             <span className="text-xs text-gray-400">Filters:</span>
             {filters.intakeId && (
@@ -1322,9 +1376,10 @@ export default function StudentsPage() {
             {filters.search && <FilterChip label={`"${filters.search}"`} onRemove={() => { setSearchInput(""); setFilter("search", ""); }} />}
             {filters.telegram && <FilterChip label={`Telegram: ${filters.telegram === "linked" ? "Linked" : "Not Linked"}`} onRemove={() => setFilter("telegram", "")} />}
             {filters.channel && <FilterChip label={`Channel: ${filters.channel === "none" ? "No Channel" : channels.find((c) => c.id === filters.channel)?.name ?? "Channel"}`} onRemove={() => setFilter("channel", "")} />}
+            {filters.collected && <FilterChip label={`Ticket: ${filters.collected === "yes" ? "Collected" : "Not collected"}`} onRemove={() => setFilter("collected", "")} />}
             <button
               onClick={() => {
-                setFilters({ intakeId: "", level: "", status: "", search: "", telegram: "", channel: "" });
+                setFilters({ intakeId: "", level: "", status: "", search: "", telegram: "", channel: "", collected: "" });
                 setSearchInput("");
                 setPage(1);
               }}
@@ -1380,7 +1435,7 @@ export default function StudentsPage() {
             <div className="w-14 h-14 rounded-full bg-[#f0f4ff] flex items-center justify-center text-2xl mb-1">👥</div>
             <p className="text-base font-semibold text-gray-700">No students found</p>
             <p className="text-sm text-gray-400 max-w-xs">
-              {filters.intakeId || filters.level || filters.status || filters.search || filters.telegram || filters.channel
+              {filters.intakeId || filters.level || filters.status || filters.search || filters.telegram || filters.channel || filters.collected
                 ? "Try adjusting your filters."
                 : "No enrollments yet."}
             </p>
@@ -1395,7 +1450,7 @@ export default function StudentsPage() {
             ? displayFields.map((f) => f.field_label)
             : ["Name", "Phone", "Email"];
           const baseHeaders = ["No.", ...formHeaders, "Ref", tl.class, "Qty", `${tl.fee} (${tl.currency})`, tl.intake, "Status"];
-          const allHeaders = isLanguageSchool ? [...baseHeaders, "TG", "TG Phone", "Channel", "Date"] : [...baseHeaders, "Date"];
+          const allHeaders = isLanguageSchool ? [...baseHeaders, "TG", "TG Phone", "Channel", "Date"] : [...baseHeaders, "Ticket", "Date"];
 
           return (
             <div className="overflow-x-auto">
@@ -1526,6 +1581,17 @@ export default function StudentsPage() {
                             <StatusBadge status={student.status} />
                           </td>
 
+                          {/* Physical ticket collected (events only) */}
+                          {!isLanguageSchool && (
+                            <td className="px-4 py-3.5 whitespace-nowrap">
+                              {student.collected_at ? (
+                                <CollectedBadge />
+                              ) : (
+                                <span className="text-xs text-gray-300">—</span>
+                              )}
+                            </td>
+                          )}
+
                           {/* Telegram linked indicator */}
                           {isLanguageSchool && (
                             <td className="px-4 py-3.5 text-center">
@@ -1629,6 +1695,13 @@ export default function StudentsPage() {
         <StudentDetailModal
           row={selectedStudent}
           onClose={() => setSelectedStudent(null)}
+          onCollectedChange={(state) =>
+            setStudents((prev) =>
+              prev.map((s) =>
+                s.enrollment_id === selectedStudent.enrollment_id ? { ...s, ...state } : s,
+              ),
+            )
+          }
         />
       )}
     </div>

@@ -147,6 +147,9 @@ export async function GET(
     form_fields:     formFieldDefs,
     status:          row.status,
     enrolled_at:     row.enrolled_at,
+    // Physical ticket handed over (whole order). Not the order or payment status.
+    collected_at:      row.collected_at ?? null,
+    collected_by_name: row.collected_by_name ?? null,
     class_level:     classLevel,
     intake_name:     intakeName,
     fee_amount:         feeAmount,

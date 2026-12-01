@@ -34,6 +34,7 @@ interface TicketRow {
   first_scan_at: string | null;
   first_scan_gate: string | null;
   classes: { event_date: string | null; end_time: string | null } | null;
+  enrollments: { collected_at: string | null } | null;
 }
 
 interface ScanBody {
@@ -141,7 +142,9 @@ export async function POST(request: NextRequest) {
   // ── 5. Load and validate ticket ─────────────────────────────────────────────
   const { data: ticket, error: loadError } = (await supabase
     .from("tickets")
-    .select("id, intake_id, status, exp, first_scan_at, first_scan_gate, classes(event_date, end_time)")
+    .select(
+      "id, intake_id, status, exp, first_scan_at, first_scan_gate, classes(event_date, end_time), enrollments(collected_at)",
+    )
     .eq("id", jti)
     .eq("tenant_id", tenantId)
     .single()) as unknown as { data: TicketRow | null; error: { code?: string } | null };
@@ -158,6 +161,12 @@ export async function POST(request: NextRequest) {
   ) {
     return notFound();
   }
+
+  // ── 5a. Physical ticket collected ───────────────────────────────────────────
+  // The buyer took a physical ticket for this order before event day; it
+  // replaces the e-ticket, so the QR no longer admits. enrollment_id is NOT
+  // NULL, so a missing order embed is never read as "not collected".
+  if (!ticket.enrollments || ticket.enrollments.collected_at) return notFound();
 
   const now = new Date().toISOString();
   const startDate = ticket.classes?.event_date ?? null;
