@@ -156,9 +156,31 @@ describe("SeatSharingView: share to an app", () => {
     expect(phone).toContain("Messenger");
   });
 
-  it("Share… only when the browser has a share sheet", () => {
-    expect(renderWith(shown)).not.toContain("Share…");
-    expect(renderWith(shown, { shareSheetAvailable: true })).toContain("Share…");
+  it("More (the system share sheet) only when the browser has one; no Share… text", () => {
+    expect(renderWith(shown)).not.toContain(">More<");
+    const html = renderWith(shown, { shareSheetAvailable: true });
+    expect(html).toMatch(/<button type="button" class="[^"]*"><span[^>]*><svg[^>]*>.*?<\/svg><\/span>More<\/button>/);
+    expect(html).not.toContain("Share…");
+  });
+
+  it("each app is a round brand-coloured icon with its name, in order Messenger, Viber, Telegram, More", () => {
+    const html = renderWith(shown, { isPhone: true, shareSheetAvailable: true });
+    expect(html).toContain("bg-[#0084FF]");
+    expect(html).toContain("bg-[#7360F2]");
+    expect(html).toContain("text-[#26A5E4]");
+    const order = [">Messenger<", ">Viber<", ">Telegram<", ">More<"].map((s) => html.indexOf(s));
+    expect(order.every((i) => i > 0)).toBe(true);
+    expect([...order].sort((a, b) => a - b)).toEqual(order);
+  });
+
+  it("every icon is hidden from screen readers and can't take focus", () => {
+    const html = renderWith(shown, { isPhone: true, shareSheetAvailable: true });
+    const svgs = html.match(/<svg[^>]*>/g) ?? [];
+    expect(svgs.length).toBeGreaterThanOrEqual(5); // 4 apps + Copy
+    for (const s of svgs) {
+      expect(s).toContain('aria-hidden="true"');
+      expect(s).toContain('focusable="false"');
+    }
   });
 
   it("no app buttons before a link exists, or when only 'Link sent' is known", () => {
@@ -167,7 +189,7 @@ describe("SeatSharingView: share to an app", () => {
       expect(html).not.toContain("t.me");
       expect(html).not.toContain("viber://");
       expect(html).not.toContain("fb-messenger://");
-      expect(html).not.toContain("Share…");
+      expect(html).not.toContain(">More<");
     }
   });
 

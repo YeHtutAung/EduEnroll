@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type Ref } from "react";
 import type { AccountTicket } from "@/app/api/me/tickets/route";
 import { primaryButton } from "../TicketList";
+import { CopyIcon, MessengerIcon, MoreIcon, TelegramIcon, ViberIcon } from "./brandIcons";
 import { canShareSheet, isPhoneUserAgent, shareSheet, shareTargets } from "./shareTargets";
 
 // ─── Seat sharing on /account/tickets/[id] (design 6.4, plan 4 Task 11) ─────
@@ -40,7 +41,7 @@ const COPY = {
   gone: "This seat can't be shared or given back any more.",
   tooMany: "Too many tries. Try again later.",
   somethingWrong: "Something went wrong. Try again.",
-  shareSheet: "Share…",
+  more: "More",
   // {event} is replaced with the event's name, or with anEvent.
   shareMessage: "I'm sharing a seat for {event} with you. Open this link to claim it:",
   anEvent: "an event",
@@ -110,15 +111,16 @@ export interface SeatSharingViewProps {
   now?: number;
   /** Known only after mount (user agent); false on the server render. Shows Viber and Messenger. */
   isPhone?: boolean;
-  /** navigator.share exists; known only after mount. Shows "Share…". */
+  /** navigator.share exists; known only after mount. Shows "More". */
   shareSheetAvailable?: boolean;
   onShareSheet?: () => void;
   /** The primary share button's text; defaults to "Share this seat". */
   shareLabel?: string;
 }
 
-const appButton =
-  "inline-flex items-center justify-center rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm font-semibold text-gray-800 hover:bg-gray-50";
+const appTile =
+  "flex w-16 flex-col items-center gap-1 rounded-lg p-1 text-xs font-medium text-gray-700 hover:text-gray-900";
+const appCircle = "flex h-11 w-11 items-center justify-center rounded-full";
 
 function ShareToApps({ url, eventName, isPhone, shareSheetAvailable, onShareSheet }: {
   url: string;
@@ -129,29 +131,35 @@ function ShareToApps({ url, eventName, isPhone, shareSheetAvailable, onShareShee
 }) {
   const links = shareTargets(url, shareMessage(eventName));
   return (
-    <div className="mt-2 flex flex-wrap gap-2">
-      {shareSheetAvailable && onShareSheet ? (
-        <button
-          type="button"
-          onClick={onShareSheet}
-          className="inline-flex items-center justify-center rounded-lg bg-[#1a6b3c] px-4 py-2 text-sm font-semibold text-white hover:bg-[#155d33]"
-        >
-          {COPY.shareSheet}
-        </button>
-      ) : null}
+    <div className="mt-3 flex flex-wrap justify-center gap-3">
       {isPhone ? (
         <>
-          <a href={links.messenger} className={appButton}>
+          <a href={links.messenger} className={appTile}>
+            <span className={`${appCircle} bg-[#0084FF]`}>
+              <MessengerIcon className="h-6 w-6 text-white" />
+            </span>
             Messenger
           </a>
-          <a href={links.viber} className={appButton}>
+          <a href={links.viber} className={appTile}>
+            <span className={`${appCircle} bg-[#7360F2]`}>
+              <ViberIcon className="h-6 w-6 text-white" />
+            </span>
             Viber
           </a>
         </>
       ) : null}
-      <a href={links.telegram} target="_blank" rel="noopener noreferrer" className={appButton}>
+      <a href={links.telegram} target="_blank" rel="noopener noreferrer" className={appTile}>
+        <TelegramIcon className="h-11 w-11 text-[#26A5E4]" />
         Telegram
       </a>
+      {shareSheetAvailable && onShareSheet ? (
+        <button type="button" onClick={onShareSheet} className={appTile}>
+          <span className={`${appCircle} bg-gray-200`}>
+            <MoreIcon className="h-6 w-6 text-gray-700" />
+          </span>
+          {COPY.more}
+        </button>
+      ) : null}
     </div>
   );
 }
@@ -200,8 +208,9 @@ function LeaderSharing(props: SeatSharingViewProps) {
             <button
               type="button"
               onClick={props.onCopy}
-              className="shrink-0 rounded-lg bg-[#1a6b3c] px-4 py-2 text-sm font-semibold text-white hover:bg-[#155d33]"
+              className="inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-[#1a6b3c] px-4 py-2 text-sm font-semibold text-white hover:bg-[#155d33]"
             >
+              <CopyIcon className="h-4 w-4" />
               {ui.copied ? COPY.copied : COPY.copy}
             </button>
           </div>
@@ -296,7 +305,10 @@ const send = (url: string, method: "POST" | "DELETE", timeoutMs?: number) =>
     method,
     cache: "no-store",
     credentials: "same-origin",
-    ...(timeoutMs ? { signal: AbortSignal.timeout(timeoutMs) } : {}),
+    // Older in-app browsers lack AbortSignal.timeout: send without a timeout there.
+    ...(timeoutMs && typeof AbortSignal !== "undefined" && typeof AbortSignal.timeout === "function"
+      ? { signal: AbortSignal.timeout(timeoutMs) }
+      : {}),
   });
 
 const errorFor = (status: number): SharingUi["error"] => (status === 429 ? "limited" : "generic");
@@ -419,7 +431,7 @@ export default function SeatSharing({
   }, [patch]);
 
   // Device facts are read after mount so the first client render matches the
-  // server's (Telegram only, no Share…): no hydration mismatch.
+  // server's (Telegram only, no More): no hydration mismatch.
   const [device, setDevice] = useState({ isPhone: false, shareSheetAvailable: false });
   useEffect(() => {
     setDevice({ isPhone: isPhoneUserAgent(navigator.userAgent), shareSheetAvailable: canShareSheet(navigator) });
