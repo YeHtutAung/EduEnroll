@@ -23,10 +23,13 @@
 //
 // OPTIONS for lists that are not plain giveaways:
 //   --shared-email    lets different people on the list share one email: each
-//                     gets their own order, keyed comp:<intake>:<email>:<name>,
-//                     and both emails go to that inbox. Pass it on EVERY step,
-//                     and keep their names spelt the same, or a re-run cannot
-//                     find their orders. The same email and name twice stops.
+//                     gets their own order, keyed comp:<intake>:<email>:<name>
+//                     (the plain key when only one person uses the email),
+//                     and both emails go to that inbox. A re-run finds each
+//                     person's order under either key, so adding or dropping
+//                     a sharer later is safe. An existing order whose name
+//                     matches nobody on the list for that email stops the run
+//                     rather than guess. The same email and name twice stops.
 //   --standard-email  sends the usual "your payment has been verified" email
 //                     instead of "your free ticket is confirmed", e.g. for
 //                     tickets a company paid for outside the site. The order
@@ -51,6 +54,7 @@ import { loadEventEmailImages } from "@/server/notifications/eventEmailImages";
 import {
   complimentaryKey,
   parseComplimentaryRows,
+  resolveComplimentaryKeys,
   parseCsv,
   type ComplimentaryRow,
 } from "@/lib/complimentary/rows";
@@ -63,6 +67,7 @@ type Order = {
   idempotency_key: string;
   status: string;
   status_notified_at: string | null;
+  student_name_en: string;
   /** A run stopped between inserting the order and its line (see repairLine). */
   missingLine?: boolean;
   /** The tier its seat was taken from (RESERVED_TIER_KEY), for a repair. */
@@ -183,8 +188,6 @@ async function main() {
     process.exit(1);
   }
   const rows = parsed.rows;
-  // People sharing an email get one order each, keyed by email and name.
-  const keyOf = (r: ComplimentaryRow) => complimentaryKey(intake.id, r.email, r.sharesEmail ? r.name : undefined);
 
   // Runner details exactly as checkout would store them, so the ticket, the
   // email and the admin page show them the usual way.
@@ -198,7 +201,20 @@ async function main() {
     return checked.attendees;
   };
 
-  const existing = await loadOrders(rows.map((r) => keyOf(r)));
+  // A person's order may sit under the plain or the named key, depending on
+  // whether their email was shared on the run that made it; look up both and
+  // let resolveComplimentaryKeys pick, so a re-run never makes a second one.
+  const candidateKeys = new Set(
+    rows.flatMap((r) => [complimentaryKey(intake.id, r.email), complimentaryKey(intake.id, r.email, r.name)]),
+  );
+  const existing = await loadOrders(Array.from(candidateKeys));
+  const resolved = resolveComplimentaryKeys(rows, intake.id, existing, sharedEmail);
+  if (!resolved.ok) {
+    console.error(`${resolved.errors.length} existing order(s) do not match the list. Nothing was written.`);
+    for (const e of resolved.errors) console.error(`  ${e}`);
+    process.exit(1);
+  }
+  const keyOf = (r: ComplimentaryRow) => resolved.keys.get(r.line)!;
   const toCreate = rows.filter((r) => !existing.has(keyOf(r)));
 
   // An order waiting for its line is repaired on the tier its seat came from.
@@ -407,7 +423,7 @@ async function createOrder(c: Klass, insert: Record<string, unknown>): Promise<O
   const { data: order, error } = (await supabase
     .from("enrollments")
     .insert(insert as never)
-    .select("id, enrollment_ref, idempotency_key, status, status_notified_at")
+    .select("id, enrollment_ref, idempotency_key, student_name_en, status, status_notified_at")
     .single()) as { data: Order | null; error: { code?: string; message: string } | null };
   if (error || !order) {
     // 23505 on the idempotency key: an overlapping run created this person's
@@ -551,7 +567,7 @@ async function loadOrders(keys: string[]): Promise<Map<string, Order>> {
   for (let i = 0; i < keys.length; i += 100) {
     const { data, error } = (await supabase
       .from("enrollments")
-      .select("id, enrollment_ref, idempotency_key, status, status_notified_at, form_data, attendees, enrollment_items(id)")
+      .select("id, enrollment_ref, idempotency_key, student_name_en, status, status_notified_at, form_data, attendees, enrollment_items(id)")
       .in("idempotency_key", keys.slice(i, i + 100))) as {
       data: (Order & {
         enrollment_items: { id: string }[] | null;
