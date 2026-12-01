@@ -5,15 +5,17 @@ import type { AccountTicket } from "@/app/api/me/tickets/route";
 import { createClient } from "@/lib/supabase/client";
 import { useAccountDialog } from "@/components/tenant/AccountDialog";
 import { signOutLocal } from "../signOutLocal";
-import { eventDateLabel, groupTickets, type ChipTone, type EventSection, type TicketCardModel } from "./ticketGroups";
+import { groupTickets, ticketCountLabel, eventDateLabel, type ChipTone, type EventSection, type TicketCardModel } from "./ticketGroups";
+import { TicketIcon } from "./[id]/brandIcons";
+import { linkClass, primaryButton } from "./accountUi";
 
 // ─── /account/tickets: the buyer's account tickets on this site ─────────────
 //
-// Layout 3A (spec 2026-11-29 buyer UI §6): one card per event, then a line per
-// order, then a row per ticket with its status chip. TicketListView renders a
-// state (static-rendered in tests); the default export only fetches
-// GET /api/me/tickets and wires Log in / Log out. The list carries no token,
-// QR or key: each ticket's live QR is on /account/tickets/<id>. Logs nothing.
+// Grid layout (spec 2026-12-01 ticket grid): an event section per event, a
+// ticket card per ticket; Share and Manage link open the share pop-up
+// (ShareSeatDialog). TicketListView renders a state (static-rendered in
+// tests); the default export fetches GET /api/me/tickets and owns the pop-up.
+// The list carries no token, QR or key. Logs nothing.
 
 const COPY = {
   heading: "Your tickets",
@@ -25,11 +27,15 @@ const COPY = {
   somethingWrong: "Something went wrong.",
   tryAgain: "Try again",
   viewTicket: "View ticket",
+  share: "Share",
+  manageLink: "Manage link",
+  sharedWithYou: "Shared with you",
+  sharedAway: "Shared away",
+  cancelled: "Cancelled",
+  pastEvents: "Past events",
 } satisfies Record<string, string>;
 
-export const primaryButton =
-  "inline-block w-full rounded-lg bg-[#1a6b3c] px-5 py-3 text-center text-sm font-semibold text-white hover:bg-[#155d33] transition-colors disabled:opacity-50 disabled:cursor-not-allowed";
-export const linkClass = "text-sm font-medium text-[#1a6b3c] underline hover:text-[#155d33]";
+export { linkClass, primaryButton };
 
 export function Card({ children }: { children: ReactNode }) {
   return <div className="rounded-xl border border-gray-200 bg-white p-6 shadow-sm">{children}</div>;
@@ -53,48 +59,104 @@ const CHIP_TONE: Record<ChipTone, string> = {
   neutral: "bg-gray-100 text-gray-700",
 };
 
-function TicketRow({ row }: { row: TicketCardModel }) {
-  const { ticket: t, seatLine, chip } = row;
+export type ShareMode = "share" | "manage";
+type OnShare = (ticketId: string, mode: ShareMode) => void;
+
+/** Which share button a card shows, if any (spec §4). */
+export function shareModeFor(t: AccountTicket): ShareMode | null {
+  if (t.role !== "leader" || t.status !== "valid" || !t.canShare) return null;
+  return t.linkOpen ? "manage" : "share";
+}
+
+const secondaryAction =
+  "flex-1 rounded-lg border border-gray-300 px-3 py-2 text-center text-sm font-medium text-gray-800 hover:bg-gray-50";
+const primaryAction =
+  "flex-1 rounded-lg bg-[#1a6b3c] px-3 py-2 text-center text-sm font-semibold text-white hover:bg-[#155d33]";
+
+/** A dashed rule with a half-circle notch at each edge (the card clips the outer half). */
+function TearLine() {
   return (
-    <li className="flex items-center justify-between gap-3 border-t border-gray-200 px-4 py-3">
-      <div className="min-w-0">
-        <p className="font-medium text-gray-900">{t.tier}</p>
-        <p className="text-xs text-gray-500">{seatLine}</p>
-        {t.attendeeName ? <p className="truncate text-sm text-gray-600">{t.attendeeName}</p> : null}
+    <div className="relative my-4" aria-hidden="true">
+      <div className="absolute -left-2.5 -top-2.5 h-5 w-5 rounded-full border border-gray-200 bg-white" />
+      <div className="mx-4 border-t-2 border-dashed border-gray-200" />
+      <div className="absolute -right-2.5 -top-2.5 h-5 w-5 rounded-full border border-gray-200 bg-white" />
+    </div>
+  );
+}
+
+function TicketCard({ card, onShare }: { card: TicketCardModel; onShare?: OnShare }) {
+  const { ticket: t, seatLine, chip } = card;
+  const muted = !chip.canView;
+  const mode = shareModeFor(t);
+  const footer = t.role === "holder" ? COPY.sharedWithYou : t.orderRef ? `Order ${t.orderRef}` : null;
+  return (
+    <li className="flex flex-col overflow-hidden rounded-2xl border border-gray-200 bg-white shadow-sm">
+      <div className="relative aspect-[4/3] bg-[#1a6b3c]/10">
+        {t.imageUrl ? (
+          // eslint-disable-next-line @next/next/no-img-element
+          <img
+            src={t.imageUrl}
+            alt=""
+            loading="lazy"
+            className={`h-full w-full object-cover${muted ? " grayscale" : ""}`}
+          />
+        ) : (
+          <div className="flex h-full w-full items-center justify-center text-[#1a6b3c]/60">
+            <TicketIcon className="h-12 w-12" />
+          </div>
+        )}
+        <span
+          className={`absolute left-3 top-3 max-w-[calc(100%-1.5rem)] truncate rounded-full px-2.5 py-0.5 text-xs font-medium shadow-sm ${CHIP_TONE[chip.tone]}`}
+        >
+          {chip.text}
+        </span>
       </div>
-      <div className="flex shrink-0 items-center gap-2">
-        <span className={`rounded-full px-2.5 py-0.5 text-xs font-medium ${CHIP_TONE[chip.tone]}`}>{chip.text}</span>
-        {chip.canView ? (
-          <a
-            href={`/account/tickets/${encodeURIComponent(t.id)}`}
-            className="rounded-lg border border-gray-300 px-3 py-1.5 text-sm font-medium hover:bg-gray-50"
-          >
-            {COPY.viewTicket}
-          </a>
+      <div className="px-4 pt-4">
+        <p className={`font-semibold ${muted ? "text-gray-500" : "text-gray-900"}`}>{t.tier}</p>
+        <p className="text-xs text-gray-500">{seatLine}</p>
+        {t.attendeeName ? (
+          <p className={`truncate text-sm ${muted ? "text-gray-400" : "text-gray-600"}`}>{t.attendeeName}</p>
         ) : null}
+      </div>
+      <TearLine />
+      <div className="mt-auto px-4 pb-4">
+        {footer ? <p className="mb-3 truncate text-xs text-gray-500">{footer}</p> : null}
+        {chip.canView ? (
+          <div className="flex gap-2">
+            <a href={`/account/tickets/${encodeURIComponent(t.id)}`} data-view-for={t.id} className={secondaryAction}>
+              {COPY.viewTicket}
+            </a>
+            {mode ? (
+              <button type="button" data-share-for={t.id} onClick={() => onShare?.(t.id, mode)} className={primaryAction}>
+                {mode === "share" ? COPY.share : COPY.manageLink}
+              </button>
+            ) : null}
+          </div>
+        ) : (
+          <p className="text-sm text-gray-500">{t.status === "void" ? COPY.cancelled : COPY.sharedAway}</p>
+        )}
       </div>
     </li>
   );
 }
 
-function EventCard({ group }: { group: EventSection }) {
+function EventSectionView({ section, onShare, level }: { section: EventSection; onShare?: OnShare; level: 2 | 3 }) {
+  const Heading = level === 2 ? "h2" : "h3";
   return (
-    <section className="overflow-hidden rounded-xl border border-gray-200 bg-white p-0 shadow-sm">
-      <div className="flex gap-3 border-b border-gray-200 p-4">
-        {group.imageUrl ? (
+    <section>
+      <div className="mb-4 flex items-center gap-3">
+        {section.imageUrl ? (
           // eslint-disable-next-line @next/next/no-img-element
-          <img src={group.imageUrl} alt="" className="h-14 w-14 shrink-0 rounded-lg object-cover" />
-        ) : (
-          <div className="h-14 w-14 shrink-0 rounded-lg bg-gray-100" aria-hidden="true" />
-        )}
+          <img src={section.imageUrl} alt="" className="h-10 w-10 shrink-0 rounded-lg object-cover" />
+        ) : null}
         <div className="min-w-0">
-          <h2 className="font-semibold text-gray-900">{group.eventName}</h2>
-          {group.dates ? <p className="text-sm text-gray-500">{group.dates}</p> : null}
+          <Heading className="text-lg font-semibold text-gray-900">{section.eventName}</Heading>
+          {section.dates ? <p className="text-sm text-gray-500">{section.dates}</p> : null}
         </div>
       </div>
-      <ul className="mt-3">
-        {group.cards.map((row) => (
-          <TicketRow key={row.ticket.id} row={row} />
+      <ul className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+        {section.cards.map((card) => (
+          <TicketCard key={card.ticket.id} card={card} onShare={onShare} />
         ))}
       </ul>
     </section>
@@ -105,10 +167,14 @@ function Body({
   state,
   onRetry,
   onLogIn,
+  now,
+  onShare,
 }: {
   state: TicketListState;
   onRetry: () => void;
   onLogIn?: () => void;
+  now?: number;
+  onShare?: OnShare;
 }) {
   switch (state.kind) {
     case "loading":
@@ -148,7 +214,7 @@ function Body({
           </button>
         </Card>
       );
-    case "list":
+    case "list": {
       if (state.tickets.length === 0) {
         return (
           <Card>
@@ -156,13 +222,25 @@ function Body({
           </Card>
         );
       }
+      const sections = groupTickets(state.tickets, now);
+      const upcoming = sections.filter((s) => !s.past);
+      const past = sections.filter((s) => s.past);
       return (
-        <div className="space-y-6">
-          {groupTickets(state.tickets).map((g) => (
-            <EventCard key={g.eventId} group={g} />
+        <div className="space-y-10">
+          {upcoming.map((s) => (
+            <EventSectionView key={s.eventId} section={s} onShare={onShare} level={2} />
           ))}
+          {past.length > 0 ? (
+            <div className="space-y-10 border-t border-gray-200 pt-8">
+              <h2 className="text-lg font-semibold text-gray-500">{COPY.pastEvents}</h2>
+              {past.map((s) => (
+                <EventSectionView key={s.eventId} section={s} onShare={onShare} level={3} />
+              ))}
+            </div>
+          ) : null}
         </div>
       );
+    }
   }
 }
 
@@ -171,20 +249,32 @@ export function TicketListView({
   onRetry,
   onLogIn,
   onLogOut,
+  now,
+  onShare,
 }: {
   state: TicketListState;
   onRetry: () => void;
   onLogIn?: () => void;
   onLogOut?: () => void;
+  /** ms; tests pin it. Defaults to the current time. */
+  now?: number;
+  onShare?: OnShare;
 }) {
+  const grid = state.kind === "list" && state.tickets.length > 0;
+  const events = state.kind === "list" ? new Set(state.tickets.map((t) => t.eventId)).size : 0;
   return (
-    <div className="mx-auto max-w-md">
-      <div className="mb-8 text-center">
-        <h1 className="text-2xl font-bold text-gray-900">{COPY.heading}</h1>
+    <div className={grid ? "" : "mx-auto max-w-md"}>
+      <div className={grid ? "mb-8" : "mb-8 text-center"}>
+        <h1 id="tickets-heading" tabIndex={-1} className="text-2xl font-bold text-gray-900 outline-none">
+          {COPY.heading}
+        </h1>
+        {state.kind === "list" && grid ? (
+          <p className="mt-1 text-sm text-gray-500">{ticketCountLabel(state.tickets.length, events)}</p>
+        ) : null}
       </div>
-      <Body state={state} onRetry={onRetry} onLogIn={onLogIn} />
+      <Body state={state} onRetry={onRetry} onLogIn={onLogIn} now={now} onShare={onShare} />
       {state.kind === "list" || state.kind === "error" ? (
-        <p className="mt-6 text-center">
+        <p className="mt-10 text-center">
           <button type="button" onClick={onLogOut} className={linkClass}>
             {COPY.logOut}
           </button>
@@ -205,6 +295,27 @@ export async function readTicketList(res: Response): Promise<AccountTicket[] | n
   }
 }
 
+/** One GET /api/me/tickets, as a list state. */
+export async function loadTicketList(): Promise<TicketListState> {
+  try {
+    const res = await fetch("/api/me/tickets", { cache: "no-store", credentials: "same-origin" });
+    if (res.status === 401) return { kind: "signedOut" };
+    if (!res.ok) return { kind: "error" };
+    const tickets = await readTicketList(res);
+    return tickets ? { kind: "list", tickets } : { kind: "error" };
+  } catch {
+    return { kind: "error" };
+  }
+}
+
+/**
+ * The background refresh after the share pop-up closes: a new list (or being
+ * signed out) replaces the screen; a failed refresh keeps the list shown.
+ */
+export function refreshedState(prev: TicketListState, next: TicketListState): TicketListState {
+  return next.kind === "list" || next.kind === "signedOut" ? next : prev;
+}
+
 export default function TicketList() {
   const dialog = useAccountDialog();
   const [state, setState] = useState<TicketListState>({ kind: "loading" });
@@ -214,21 +325,9 @@ export default function TicketList() {
   useEffect(() => {
     let cancelled = false;
     setState({ kind: "loading" });
-    (async () => {
-      let next: TicketListState;
-      try {
-        const res = await fetch("/api/me/tickets", { cache: "no-store", credentials: "same-origin" });
-        if (res.status === 401) next = { kind: "signedOut" };
-        else if (!res.ok) next = { kind: "error" };
-        else {
-          const tickets = await readTicketList(res);
-          next = tickets ? { kind: "list", tickets } : { kind: "error" };
-        }
-      } catch {
-        next = { kind: "error" };
-      }
+    void loadTicketList().then((next) => {
       if (!cancelled) setState(next);
-    })();
+    });
     return () => {
       cancelled = true;
     };

@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, type Ref } from "react";
 import type { AccountTicket } from "@/app/api/me/tickets/route";
-import { primaryButton } from "../TicketList";
+import { primaryButton } from "../accountUi";
 import { CopyIcon, MessengerIcon, MoreIcon, TelegramIcon, ViberIcon } from "./brandIcons";
 import { canShareSheet, isPhoneUserAgent, shareSheet, shareTargets } from "./shareTargets";
 
@@ -119,7 +119,7 @@ export interface SeatSharingViewProps {
 }
 
 const appTile =
-  "flex w-16 flex-col items-center gap-1 rounded-lg p-1 text-xs font-medium text-gray-700 hover:text-gray-900";
+  "flex w-16 flex-col items-center gap-1 rounded-lg p-1 text-xs font-medium text-gray-700 hover:text-gray-900 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1a6b3c]";
 const appCircle = "flex h-11 w-11 items-center justify-center rounded-full";
 
 function ShareToApps({ url, eventName, isPhone, shareSheetAvailable, onShareSheet }: {
