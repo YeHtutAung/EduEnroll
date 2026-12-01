@@ -32,6 +32,8 @@ export interface StudentRow {
   telegram_linked: boolean;
   telegram_phone:  string | null;
   telegram_channel_name: string | null;
+  collected_at:    string | null;
+  collected_by_name: string | null;
   /** Per-ticket answers (runner name, jersey size…), one row per ticket; empty without. */
   runners:         RunnerRow[];
 }
@@ -43,6 +45,7 @@ export interface StudentRow {
 //   intake_id    — filter by intake UUID
 //   class_level  — N5 | N4 | N3 | N2 | N1
 //   status       — enrollment status
+//   collected    — "yes" | "no": physical ticket handed over or not
 //   search       — partial match on student_name_en OR phone (case-insensitive)
 //   page         — 1-based page number (default 1)
 //   page_size    — rows per page (default 20, max 100)
@@ -60,6 +63,7 @@ export async function GET(request: NextRequest) {
   const search      = searchParams.get("search")       ?? undefined;
   const telegram    = searchParams.get("telegram")     ?? undefined; // "linked" | "not_linked"
   const channel     = searchParams.get("channel")      ?? undefined; // channel_id or "none"
+  const collected   = searchParams.get("collected")    ?? undefined; // "yes" | "no"
 
   const pageRaw     = parseInt(searchParams.get("page")      ?? String(DEFAULT_PAGE),      10);
   const pageSizeRaw = parseInt(searchParams.get("page_size") ?? String(DEFAULT_PAGE_SIZE), 10);
@@ -69,6 +73,9 @@ export async function GET(request: NextRequest) {
     ? Math.min(pageSizeRaw, MAX_PAGE_SIZE)
     : DEFAULT_PAGE_SIZE;
 
+  if (collected && collected !== "yes" && collected !== "no") {
+    return badRequest("collected must be yes or no.");
+  }
   if (status && !VALID_STATUSES.includes(status as EnrollmentStatus)) {
     return badRequest(`status must be one of: ${VALID_STATUSES.join(", ")}.`);
   }
@@ -110,6 +117,8 @@ export async function GET(request: NextRequest) {
       class_id,
       telegram_chat_id,
       telegram_phone,
+      collected_at,
+      collected_by_name,
       classes (
         level,
         fee_amount,
@@ -148,6 +157,9 @@ export async function GET(request: NextRequest) {
 
   if (telegram === "linked")     query = query.not("telegram_chat_id", "is", null);
   if (telegram === "not_linked") query = query.is("telegram_chat_id", null);
+
+  if (collected === "yes") query = query.not("collected_at", "is", null);
+  if (collected === "no")  query = query.is("collected_at", null);
 
   // Channel filter: filter by class_ids that have a specific channel
   if (channel) {
@@ -203,6 +215,8 @@ export async function GET(request: NextRequest) {
       class_id:        string | null;
       telegram_chat_id: string | null;
       telegram_phone:  string | null;
+      collected_at:    string | null;
+      collected_by_name: string | null;
       classes: {
         level:     JlptLevel;
         fee_amount:   number;
@@ -285,6 +299,8 @@ export async function GET(request: NextRequest) {
       telegram_linked: !!row.telegram_chat_id,
       telegram_phone:  row.telegram_phone ?? null,
       telegram_channel_name: row.class_id ? (channelMap[row.class_id] ?? null) : null,
+      collected_at:    row.collected_at ?? null,
+      collected_by_name: row.collected_by_name ?? null,
       runners:         runnerRows(row.attendees, (classId) =>
         classId === row.class_id
           ? (row.classes?.level ?? "")
