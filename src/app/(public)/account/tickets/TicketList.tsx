@@ -99,7 +99,7 @@ function TicketCard({ card, onShare }: { card: TicketCardModel; onShare?: OnShar
             src={t.imageUrl}
             alt=""
             loading="lazy"
-            className={`h-full w-full object-cover${muted ? " grayscale" : ""}`}
+            className={`absolute inset-0 h-full w-full object-cover${muted ? " grayscale" : ""}`}
           />
         ) : (
           <div className="flex h-full w-full items-center justify-center text-[#1a6b3c]/60">
