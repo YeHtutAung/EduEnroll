@@ -5,7 +5,7 @@ import type { AccountTicket } from "@/app/api/me/tickets/route";
 import { createClient } from "@/lib/supabase/client";
 import { useAccountDialog } from "@/components/tenant/AccountDialog";
 import { signOutLocal } from "../signOutLocal";
-import { eventDateLabel, groupTickets, type ChipTone, type EventGroup, type TicketRowModel } from "./ticketGroups";
+import { eventDateLabel, groupTickets, type ChipTone, type EventSection, type TicketCardModel } from "./ticketGroups";
 
 // ─── /account/tickets: the buyer's account tickets on this site ─────────────
 //
@@ -53,7 +53,7 @@ const CHIP_TONE: Record<ChipTone, string> = {
   neutral: "bg-gray-100 text-gray-700",
 };
 
-function TicketRow({ row }: { row: TicketRowModel }) {
+function TicketRow({ row }: { row: TicketCardModel }) {
   const { ticket: t, seatLine, chip } = row;
   return (
     <li className="flex items-center justify-between gap-3 border-t border-gray-200 px-4 py-3">
@@ -77,7 +77,7 @@ function TicketRow({ row }: { row: TicketRowModel }) {
   );
 }
 
-function EventCard({ group }: { group: EventGroup }) {
+function EventCard({ group }: { group: EventSection }) {
   return (
     <section className="overflow-hidden rounded-xl border border-gray-200 bg-white p-0 shadow-sm">
       <div className="flex gap-3 border-b border-gray-200 p-4">
@@ -92,18 +92,11 @@ function EventCard({ group }: { group: EventGroup }) {
           {group.dates ? <p className="text-sm text-gray-500">{group.dates}</p> : null}
         </div>
       </div>
-      {group.orders.map((o) => (
-        <div key={o.orderRef || o.rows[0]?.ticket.id}>
-          <p className="px-4 pt-3 text-xs text-gray-500">
-            {o.label} · {o.count} {o.count === 1 ? "ticket" : "tickets"}
-          </p>
-          <ul className="mt-3">
-            {o.rows.map((row) => (
-              <TicketRow key={row.ticket.id} row={row} />
-            ))}
-          </ul>
-        </div>
-      ))}
+      <ul className="mt-3">
+        {group.cards.map((row) => (
+          <TicketRow key={row.ticket.id} row={row} />
+        ))}
+      </ul>
     </section>
   );
 }

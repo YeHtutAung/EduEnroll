@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { groupTickets, ticketChip } from "@/app/(public)/account/tickets/ticketGroups";
+import { groupTickets, ticketChip, ticketCountLabel } from "@/app/(public)/account/tickets/ticketGroups";
 import type { AccountTicket } from "@/app/api/me/tickets/route";
 
 const t = (over: Partial<AccountTicket>): AccountTicket => ({
@@ -8,56 +8,89 @@ const t = (over: Partial<AccountTicket>): AccountTicket => ({
   sharedWith: null, leaderEmail: null, linkOpen: false, canShare: true, canGiveBack: false,
   shareClosesAt: null, orderRef: "LM-1", eventImageUrl: null, imageUrl: null, ...over,
 });
+// 20 Dec 2026, 23:30 in Yangon (UTC+6:30) and, an hour later, 21 Dec 00:30.
+const BEFORE_MIDNIGHT = Date.UTC(2026, 11, 20, 17, 0);
+const AFTER_MIDNIGHT = Date.UTC(2026, 11, 20, 18, 0);
 
 describe("groupTickets", () => {
-  it("groups by event, then order, keeping API order", () => {
-    const g = groupTickets([
-      t({ id: "a", orderRef: "LM-1" }),
-      t({ id: "b", orderRef: "LM-2" }),
-      t({ id: "c", eventId: "e2", eventName: "Other", orderRef: "LM-3" }),
-    ]);
-    expect(g.map((e) => e.eventId)).toEqual(["e1", "e2"]);
-    expect(g[0].orders.map((o) => o.orderRef)).toEqual(["LM-1", "LM-2"]);
-    expect(g[0].dates).toBe("20 Dec 2026");
+  it("one section per event, in API order, cards in API order", () => {
+    const s = groupTickets(
+      [t({ id: "a", orderRef: "LM-1" }), t({ id: "b", orderRef: "LM-2" }), t({ id: "c", eventId: "e2", eventName: "Other" })],
+      BEFORE_MIDNIGHT,
+    );
+    expect(s.map((e) => e.eventId)).toEqual(["e1", "e2"]);
+    expect(s[0].cards.map((c) => c.ticket.id)).toEqual(["a", "b"]);
+    expect(s[0].dates).toBe("20 Dec 2026");
+    expect(s[0].eventName).toBe("Plan 3 QR Test");
   });
 
-  it("counts every row on the order line, and seats per order AND tier for a leader", () => {
-    const [ev] = groupTickets([
-      t({ id: "v1", tier: "VIP", seatNo: 1 }), t({ id: "v2", tier: "VIP", seatNo: 2 }),
-      t({ id: "g1", tier: "GA", seatNo: 1 }), t({ id: "g2", tier: "GA", seatNo: 2 }), t({ id: "g3", tier: "GA", seatNo: 3 }),
-    ]);
-    expect(ev.orders[0].count).toBe(5);
-    expect(ev.orders[0].rows.map((r) => r.seatLine)).toEqual([
-      "Ticket 1 of 2", "Ticket 2 of 2", "Ticket 1 of 3", "Ticket 2 of 3", "Ticket 3 of 3",
-    ]);
+  it("seat lines count per order AND tier for a leader", () => {
+    const [ev] = groupTickets(
+      [
+        t({ id: "v1", tier: "VIP", seatNo: 1 }), t({ id: "v2", tier: "VIP", seatNo: 2 }),
+        t({ id: "g1", tier: "GA", seatNo: 1 }), t({ id: "x1", tier: "GA", seatNo: 1, orderRef: "LM-2" }),
+      ],
+      BEFORE_MIDNIGHT,
+    );
+    expect(ev.cards.map((c) => c.seatLine)).toEqual(["Ticket 1 of 2", "Ticket 2 of 2", "Ticket 1 of 1", "Ticket 1 of 1"]);
   });
 
-  it("a holder row has no total, even in an order that also has leader rows", () => {
-    const [ev] = groupTickets([
-      t({ id: "l1", seatNo: 1 }),
-      t({ id: "h2", seatNo: 2, role: "holder", leaderEmail: "y***@gmail.com" }),
-    ]);
-    expect(ev.orders[0].count).toBe(2);
-    expect(ev.orders[0].rows.map((r) => r.seatLine)).toEqual(["Ticket 1 of 1", "Ticket 2"]);
+  it("a holder card has no total and doesn't count towards a leader's", () => {
+    const [ev] = groupTickets(
+      [t({ id: "l1", seatNo: 1 }), t({ id: "h2", seatNo: 2, role: "holder", orderRef: "", leaderEmail: "y***@gmail.com" })],
+      BEFORE_MIDNIGHT,
+    );
+    expect(ev.cards.map((c) => c.seatLine)).toEqual(["Ticket 1 of 1", "Ticket 2"]);
   });
 
-  it("a held seat (no order ref: the API never sends a holder the leader's ref) is labelled 'Shared with you'", () => {
-    const [ev] = groupTickets([t({ id: "h", role: "holder", orderRef: "", leaderEmail: "y***@gmail.com" })]);
-    expect(ev.orders[0].label).toBe("Shared with you");
-    expect(ev.orders[0].rows[0].seatLine).toBe("Ticket 1");
+  it("leader rows with an empty order ref are each 'of 1'", () => {
+    const [ev] = groupTickets([t({ id: "x1", orderRef: "" }), t({ id: "x2", orderRef: "" })], BEFORE_MIDNIGHT);
+    expect(ev.cards.map((c) => c.seatLine)).toEqual(["Ticket 1 of 1", "Ticket 1 of 1"]);
   });
 
-  it("an empty order ref still groups, labelled 'Order'", () => {
-    const [ev] = groupTickets([t({ orderRef: "" })]);
-    expect(ev.orders[0].label).toBe("Order");
+  it("each card carries its chip", () => {
+    const [ev] = groupTickets([t({ linkOpen: true })], BEFORE_MIDNIGHT);
+    expect(ev.cards[0].chip.text).toBe("Share link sent");
   });
 
-  it("rows with an empty order ref are each their own order", () => {
-    const [ev] = groupTickets([t({ id: "x1", orderRef: "", seatNo: 1 }), t({ id: "x2", orderRef: "", seatNo: 1 })]);
-    expect(ev.orders).toHaveLength(2);
-    expect(ev.orders.map((o) => o.label)).toEqual(["Order", "Order"]);
-    expect(ev.orders.map((o) => o.rows.map((r) => r.ticket.id))).toEqual([["x1"], ["x2"]]);
-    expect(ev.orders.map((o) => o.count)).toEqual([1, 1]);
+  it("section image: the event image, else the first card's picture, else null", () => {
+    expect(groupTickets([t({ eventImageUrl: "hero", imageUrl: "tier" })], BEFORE_MIDNIGHT)[0].imageUrl).toBe("hero");
+    expect(groupTickets([t({ imageUrl: "tier1" }), t({ id: "b", imageUrl: "tier2" })], BEFORE_MIDNIGHT)[0].imageUrl).toBe("tier1");
+    expect(groupTickets([t({})], BEFORE_MIDNIGHT)[0].imageUrl).toBeNull();
+  });
+
+  it("dates span every card's days (multi-day tiers)", () => {
+    const [ev] = groupTickets(
+      [t({ id: "d2", eventDate: "2026-12-21" }), t({ id: "d1", eventDate: "2026-12-20" }), t({ id: "d3", eventDate: "2026-12-21", endDate: "2026-12-22" })],
+      BEFORE_MIDNIGHT,
+    );
+    expect(ev.dates).toBe("20 Dec 2026 – 22 Dec 2026");
+  });
+
+  it("past only after the event's last day has ended in Yangon", () => {
+    expect(groupTickets([t({ eventDate: "2026-12-20" })], BEFORE_MIDNIGHT)[0].past).toBe(false);
+    expect(groupTickets([t({ eventDate: "2026-12-20" })], AFTER_MIDNIGHT)[0].past).toBe(true);
+  });
+
+  it("an event with one day still ahead is not past", () => {
+    const [ev] = groupTickets(
+      [t({ id: "day1", eventDate: "2026-12-19" }), t({ id: "day2", eventDate: "2026-12-21" })],
+      AFTER_MIDNIGHT,
+    );
+    expect(ev.past).toBe(false);
+  });
+
+  it("an event with no date is not past and has no dates", () => {
+    const [ev] = groupTickets([t({ eventDate: null })], AFTER_MIDNIGHT);
+    expect(ev.past).toBe(false);
+    expect(ev.dates).toBeNull();
+  });
+});
+
+describe("ticketCountLabel", () => {
+  it("singular and plural", () => {
+    expect(ticketCountLabel(1, 1)).toBe("1 ticket · 1 event");
+    expect(ticketCountLabel(5, 2)).toBe("5 tickets · 2 events");
   });
 });
 

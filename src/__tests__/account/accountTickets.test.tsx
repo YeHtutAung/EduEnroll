@@ -111,8 +111,6 @@ describe("TicketListView (layout 3A)", () => {
     expect(html).toContain("Your tickets");
     expect(html.match(/Sky Festival/g)).toHaveLength(1);
     expect(html).toContain("20 Dec 2026");
-    expect(html).toContain("Order LM-1 · 1 ticket<");
-    expect(html).toContain("Order LM-2 · 2 tickets<");
     expect(html).toContain("Ticket 1 of 2");
     expect(html).toContain("Ticket 1 of 1");
     expect(html).toContain("Ko Aung");
