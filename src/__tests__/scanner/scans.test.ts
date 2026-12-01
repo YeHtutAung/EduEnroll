@@ -72,7 +72,7 @@ interface TicketLoadRow {
   holder_buyer_id?: string | null;
   classes?: { event_date: string | null; end_time: string | null } | null;
   intakes?: { ticket_protection: boolean } | null;
-  enrollments?: { buyer_id: string | null } | null;
+  enrollments?: { buyer_id: string | null; collected_at?: string | null } | null;
 }
 
 interface DeviceRow {
@@ -309,6 +309,49 @@ describe("POST /api/scans", () => {
     // The conditional update must only claim tickets that haven't been scanned yet.
     expect(updateIsSpy).toHaveBeenCalledWith("first_scan_at", null);
     expect(updateSpy).toHaveBeenCalledWith(expect.objectContaining({ first_scan_gate: "Gate-A" }));
+  });
+
+  it("returns 404 and claims nothing when the order's physical ticket was collected", async () => {
+    mockResolveScannerTenant.mockResolvedValue("tenant-1");
+    const { updateSpy, ticketSelectSpy } = setupTicketMock({
+      load: {
+        id: "t1",
+        intake_id: "intake-A",
+        status: "valid",
+        exp: FUTURE_EXP,
+        first_scan_at: null,
+        first_scan_gate: null,
+        intakes: { ticket_protection: false },
+        enrollments: { buyer_id: null, collected_at: "2026-12-01T08:00:00.000Z" },
+      },
+      claimed: [{ first_scan_at: "2026-12-01T09:00:00.000Z", first_scan_gate: "Gate-A" }],
+    });
+
+    const res = await POST(makeRequest({ token: tokenFor("t1", "intake-A"), gate: "Gate-A" }));
+    expect(res.status).toBe(404);
+    expect(updateSpy).not.toHaveBeenCalled();
+    expect(String(ticketSelectSpy.mock.calls[0]?.[0] ?? "")).toContain("enrollments(buyer_id, collected_at)");
+  });
+
+  it("returns 404 when the order embed is missing on an unprotected ticket", async () => {
+    mockResolveScannerTenant.mockResolvedValue("tenant-1");
+    const { updateSpy } = setupTicketMock({
+      load: {
+        id: "t1",
+        intake_id: "intake-A",
+        status: "valid",
+        exp: FUTURE_EXP,
+        first_scan_at: null,
+        first_scan_gate: null,
+        intakes: { ticket_protection: false },
+        enrollments: null,
+      },
+      claimed: [{ first_scan_at: "2026-12-01T09:00:00.000Z", first_scan_gate: "Gate-A" }],
+    });
+
+    const res = await POST(makeRequest({ token: tokenFor("t1", "intake-A"), gate: "Gate-A" }));
+    expect(res.status).toBe(404);
+    expect(updateSpy).not.toHaveBeenCalled();
   });
 
   it("returns 409 with the original scan info when already scanned", async () => {
@@ -659,7 +702,7 @@ describe("POST /api/scans — protected tickets", () => {
     // Without these embeds every real scan would be a 500 (the mock fills them in).
     const sel = String(ticketSelectSpy.mock.calls[0]?.[0] ?? "");
     expect(sel).toContain("intakes(ticket_protection)");
-    expect(sel).toContain("enrollments(buyer_id)");
+    expect(sel).toContain("enrollments(buyer_id, collected_at)");
     // A revoked phone (deletion, rebind) must never be the row compared.
     expect(deviceSelectSpy).toHaveBeenCalledWith("public_key, buyer_id");
     expect(deviceEqSpy).toHaveBeenCalledWith("ticket_id", "t1");
