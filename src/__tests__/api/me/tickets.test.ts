@@ -18,6 +18,7 @@ let heldResult: Result;
 let devicesResult: Result;
 let linksResult: Result;
 let profilesResult: Result;
+let tenantResult: Result;
 const calls: Record<string, unknown[][]> = {};
 /** Each query's own calls, so the two ticket queries can be told apart. */
 const queries: Array<{ table: string; calls: unknown[][] }> = [];
@@ -26,7 +27,7 @@ const from = vi.fn((table: string) => {
   const own: unknown[][] = [];
   queries.push({ table, calls: own });
   const q: Record<string, unknown> = {};
-  for (const m of ["select", "eq", "in", "is", "order"]) {
+  for (const m of ["select", "eq", "in", "is", "order", "maybeSingle"]) {
     q[m] = vi.fn((...a: unknown[]) => {
       calls[table].push([m, ...a]);
       own.push([m, ...a]);
@@ -40,6 +41,7 @@ const from = vi.fn((table: string) => {
     if (table === "ticket_devices") return devicesResult;
     if (table === "ticket_share_links") return linksResult;
     if (table === "buyer_profiles") return profilesResult;
+    if (table === "tenants") return tenantResult;
     throw new Error(`unexpected table ${table}`);
   };
   q.then = (resolve: (r: Result) => unknown, reject: (e: unknown) => unknown) =>
@@ -91,6 +93,7 @@ beforeEach(() => {
   devicesResult = { data: [], error: null };
   linksResult = { data: [], error: null };
   profilesResult = { data: [], error: null };
+  tenantResult = { data: { logo_url: null }, error: null };
 });
 
 afterEach(() => {
@@ -107,6 +110,61 @@ async function ok() {
 const ids = (body: { tickets: Array<Record<string, unknown>> }) => body.tickets.map((t) => t.id);
 
 describe("GET /api/me/tickets", () => {
+
+  describe("imageUrl (tier image, else event image, else tenant logo)", () => {
+    const withImages = (tier: string | null, hero: string | null) =>
+      row("t1", {
+        classes: { event_date: "2026-12-20", end_time: "2026-12-21", image_url: tier },
+        intakes: { name: "Sky Festival", ticket_protection: true, hero_image_url: hero },
+      });
+
+    it("selects the tier image with the class", async () => {
+      await ok();
+      const select = String(calls.tickets.find((c) => c[0] === "select")?.[1]);
+      expect(select).toContain("classes(event_date, end_time, image_url)");
+    });
+
+    it("the tier image wins, and the logo isn't read", async () => {
+      ticketsResult = { data: [withImages("https://x/tier.jpg", "https://x/hero.jpg")], error: null };
+      const body = await ok();
+      expect(body.tickets[0]).toMatchObject({ imageUrl: "https://x/tier.jpg", eventImageUrl: "https://x/hero.jpg" });
+      expect(calls.tenants).toBeUndefined();
+    });
+
+    it("no tier image: the event image, and the logo isn't read", async () => {
+      ticketsResult = { data: [withImages(null, "https://x/hero.jpg")], error: null };
+      expect((await ok()).tickets[0].imageUrl).toBe("https://x/hero.jpg");
+      expect(calls.tenants).toBeUndefined();
+    });
+
+    it("neither: this tenant's logo, read once", async () => {
+      ticketsResult = { data: [withImages(null, null), { ...withImages(null, null), id: "t2", seat_no: 2 }], error: null };
+      tenantResult = { data: { logo_url: "https://x/logo.png" }, error: null };
+      const body = await ok();
+      expect(body.tickets.map((t) => t.imageUrl)).toEqual(["https://x/logo.png", "https://x/logo.png"]);
+      expect(queries.filter((q) => q.table === "tenants")).toHaveLength(1);
+      expect(calls.tenants).toEqual(
+        expect.arrayContaining([["select", "logo_url"], ["eq", "id", TENANT], ["maybeSingle"]]),
+      );
+    });
+
+    it("nothing at all: null", async () => {
+      ticketsResult = { data: [withImages(null, null)], error: null };
+      tenantResult = { data: null, error: null };
+      expect((await ok()).tickets[0].imageUrl).toBeNull();
+    });
+
+    it("a failed logo read is not an error: 200 with no picture", async () => {
+      ticketsResult = { data: [withImages(null, null)], error: null };
+      tenantResult = { data: null, error: { code: "XX000" } };
+      expect((await ok()).tickets[0].imageUrl).toBeNull();
+    });
+
+    it("an empty string counts as no image", async () => {
+      ticketsResult = { data: [withImages("", "https://x/hero.jpg")], error: null };
+      expect((await ok()).tickets[0].imageUrl).toBe("https://x/hero.jpg");
+    });
+  });
   it("is force-dynamic", () => expect(dynamic).toBe("force-dynamic"));
 
   it("not signed in → requireBuyer's 401, no-store, no query", async () => {
@@ -163,6 +221,7 @@ describe("GET /api/me/tickets", () => {
         shareClosesAt: shareCutoffAt("2026-12-20"),
         orderRef: "",
         eventImageUrl: null,
+        imageUrl: null,
       },
     ]);
   });
