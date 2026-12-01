@@ -5,6 +5,9 @@
 
 BEGIN;
 
+DROP TRIGGER IF EXISTS trg_enrollments_guard_collected ON public.enrollments;
+DROP FUNCTION IF EXISTS public.guard_enrollment_collected();
+
 ALTER TABLE public.enrollments
   DROP CONSTRAINT IF EXISTS enrollments_collected_consistent;
 
