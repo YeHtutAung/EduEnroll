@@ -1,9 +1,11 @@
 import type { AccountTicket } from "@/app/api/me/tickets/route";
+import { DEFAULT_TICKET_TZ, lastEventDate, todayInTz } from "@/lib/tickets/exp";
 
-// ─── My tickets, layout 3A (spec 2026-11-29 buyer UI §6) ────────────────────
-// Event → order → ticket rows. Seat numbers restart per tier (class) inside an
-// order (seat_no is unique per enrollment + class), so a leader's "of N"
-// counts the same order AND tier. A holder sees only their own seat: no total.
+// ─── My tickets, grid layout (spec 2026-12-01 ticket grid §3) ───────────────
+// Event sections, one card per ticket, `past` by the event's last day in
+// Asia/Yangon. Seat numbers restart per tier (class) inside an order
+// (seat_no is unique per enrollment + class), so a leader's "of N" counts the
+// same order AND tier. A holder sees only their own seat: no total.
 // Pure: imports nothing from TicketList or any React or client module.
 
 export const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
@@ -35,48 +37,60 @@ export function ticketChip(t: AccountTicket): TicketChip {
   return { text: "Ready", tone: "success", canView: true };
 }
 
-export interface TicketRowModel { ticket: AccountTicket; seatLine: string; chip: TicketChip }
-export interface OrderGroup { orderRef: string; label: string; count: number; rows: TicketRowModel[] }
-export interface EventGroup {
-  eventId: string; eventName: string; dates: string | null; imageUrl: string | null; orders: OrderGroup[];
+export interface TicketCardModel { ticket: AccountTicket; seatLine: string; chip: TicketChip }
+export interface EventSection {
+  eventId: string;
+  eventName: string;
+  dates: string | null;
+  imageUrl: string | null;
+  /** The event's last day (across all its cards) is before today in Asia/Yangon. */
+  past: boolean;
+  cards: TicketCardModel[];
 }
 
-export function groupTickets(tickets: AccountTicket[]): EventGroup[] {
-  const events = new Map<string, EventGroup>();
-  const orderByKey = new Map<string, OrderGroup>();
-  const orderRows = new Map<OrderGroup, AccountTicket[]>();
+/** Seat numbers restart per tier inside an order; a row with no ref is its own order. */
+const seatKey = (t: AccountTicket) =>
+  t.orderRef ? `${t.eventId}\u0000ref\u0000${t.orderRef}\u0000${t.tier}` : `\u0000id\u0000${t.id}`;
+
+const dayOf = (value: string) => value.slice(0, 10);
+
+export function groupTickets(tickets: AccountTicket[], now: number = Date.now()): EventSection[] {
+  const today = todayInTz(DEFAULT_TICKET_TZ, new Date(now));
+  const totals = new Map<string, number>();
   for (const t of tickets) {
-    let ev = events.get(t.eventId);
-    if (!ev) {
-      ev = {
-        eventId: t.eventId, eventName: t.eventName, dates: eventDateLabel(t.eventDate, t.endDate),
-        imageUrl: t.eventImageUrl, orders: [],
+    if (t.role === "leader") totals.set(seatKey(t), (totals.get(seatKey(t)) ?? 0) + 1);
+  }
+  const sections = new Map<string, { section: EventSection; first: string | null; last: string | null; heroImage: string | null }>();
+  for (const t of tickets) {
+    let entry = sections.get(t.eventId);
+    if (!entry) {
+      entry = {
+        section: { eventId: t.eventId, eventName: t.eventName, dates: null, imageUrl: null, past: false, cards: [] },
+        first: null,
+        last: null,
+        heroImage: null,
       };
-      events.set(t.eventId, ev);
+      sections.set(t.eventId, entry);
     }
-    // A row without an order ref is its own order: keyed on the ticket id.
-    const key = t.orderRef ? `${t.eventId}\u0000ref\u0000${t.orderRef}` : `${t.eventId}\u0000id\u0000${t.id}`;
-    let order = orderByKey.get(key);
-    if (!order) {
-      // A holder's row carries no order ref (the API keeps the leader's ref from them).
-      const label = t.orderRef ? `Order ${t.orderRef}` : t.role === "holder" ? "Shared with you" : "Order";
-      order = { orderRef: t.orderRef, label, count: 0, rows: [] };
-      orderByKey.set(key, order);
-      orderRows.set(order, []);
-      ev.orders.push(order);
+    if (t.eventDate) {
+      const start = dayOf(t.eventDate);
+      const end = dayOf(lastEventDate(t.eventDate, t.endDate) ?? t.eventDate);
+      if (entry.first === null || start < entry.first) entry.first = start;
+      if (entry.last === null || end > entry.last) entry.last = end;
     }
-    orderRows.get(order)!.push(t);
+    entry.heroImage = entry.heroImage ?? t.eventImageUrl ?? null;
+    const seatLine = t.role === "holder" ? `Ticket ${t.seatNo}` : `Ticket ${t.seatNo} of ${totals.get(seatKey(t)) ?? 1}`;
+    entry.section.cards.push({ ticket: t, seatLine, chip: ticketChip(t) });
   }
-  for (const ev of events.values()) {
-    for (const o of ev.orders) {
-      const rows = orderRows.get(o) ?? [];
-      o.count = rows.length;
-      o.rows = rows.map((t) => {
-        const total = rows.filter((r) => r.role === "leader" && r.tier === t.tier).length;
-        const seatLine = t.role === "holder" ? `Ticket ${t.seatNo}` : `Ticket ${t.seatNo} of ${total}`;
-        return { ticket: t, seatLine, chip: ticketChip(t) };
-      });
-    }
-  }
-  return [...events.values()];
+  return [...sections.values()].map(({ section, first, last, heroImage }) => ({
+    ...section,
+    dates: eventDateLabel(first, last),
+    imageUrl: heroImage ?? section.cards[0]?.ticket.imageUrl ?? null,
+    past: last !== null && last < today,
+  }));
+}
+
+/** "5 tickets · 2 events". */
+export function ticketCountLabel(tickets: number, events: number): string {
+  return `${tickets} ${tickets === 1 ? "ticket" : "tickets"} · ${events} ${events === 1 ? "event" : "events"}`;
 }
