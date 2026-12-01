@@ -18,6 +18,8 @@ export interface ComplimentaryRow {
   tierLevel: string;
   /** One of the event's size choices, in its own spelling; "" when the event asks none. */
   size: string;
+  /** Another line has the same email (allowed only with sharedEmail): the order key then adds the name. */
+  sharesEmail: boolean;
 }
 
 export type RowsResult = { ok: true; rows: ComplimentaryRow[] } | { ok: false; errors: string[] };
@@ -88,11 +90,14 @@ export function normalisePhone(raw: string): string {
  * @param tiers distance (any case) → classes.level, from the --tier options
  * @param sizes the event's jersey size choices, or null when the event asks
  *              no size per ticket: then the size column is optional and ignored
+ * @param opts.sharedEmail allow different people to share one email (each still
+ *              gets their own ticket); the same email AND name twice still stops
  */
 export function parseComplimentaryRows(
   records: string[][],
   tiers: Map<string, string>,
   sizes: string[] | null,
+  opts: { sharedEmail?: boolean } = {},
 ): RowsResult {
   if (records.length === 0) return { ok: false, errors: ["The list is empty."] };
 
@@ -110,6 +115,8 @@ export function parseComplimentaryRows(
   const errors: string[] = [];
   const rows: ComplimentaryRow[] = [];
   const seenEmail = new Map<string, number>();
+  const seenPerson = new Map<string, number>();
+  const emailCount = new Map<string, number>();
 
   records.slice(1).forEach((r, i) => {
     const line = i + 2;
@@ -129,16 +136,27 @@ export function parseComplimentaryRows(
     const size = sizes ? sizeByLower.get(sizeRaw.toLowerCase()) : "";
     if (sizes && !size) problems.push(`size "${sizeRaw}" is not one of: ${sizes.join(", ")}`);
 
+    const person = `${email}\n${name.toLowerCase()}`;
     const firstLine = seenEmail.get(email);
-    if (email && firstLine !== undefined) problems.push(`email repeats line ${firstLine}`);
-    else if (email) seenEmail.set(email, line);
+    const firstPerson = seenPerson.get(person);
+    if (email && opts.sharedEmail && firstPerson !== undefined) {
+      problems.push(`email and name repeat line ${firstPerson}`);
+    } else if (email && !opts.sharedEmail && firstLine !== undefined) {
+      problems.push(`email repeats line ${firstLine} (if two people share it, pass --shared-email)`);
+    }
+    if (email) {
+      if (firstLine === undefined) seenEmail.set(email, line);
+      if (firstPerson === undefined) seenPerson.set(person, line);
+      emailCount.set(email, (emailCount.get(email) ?? 0) + 1);
+    }
 
     if (problems.length) {
       errors.push(`Line ${line}: ${problems.join("; ")}`);
       return;
     }
-    rows.push({ line, name, phone, email, distance, tierLevel: tierLevel!, size: size ?? "" });
+    rows.push({ line, name, phone, email, distance, tierLevel: tierLevel!, size: size ?? "", sharesEmail: false });
   });
+  for (const row of rows) row.sharesEmail = (emailCount.get(row.email) ?? 0) > 1;
 
   if (errors.length) return { ok: false, errors };
   if (rows.length === 0) return { ok: false, errors: ["The list has a header but no people."] };
@@ -149,7 +167,12 @@ export function parseComplimentaryRows(
  * The order's idempotency key: one complimentary ticket per email per event,
  * so a re-run finds the order it made instead of making a second one. The
  * "comp:" prefix also tells these orders apart from bought ones.
+ *
+ * When people share an email (--shared-email), pass the name: the key becomes
+ * one per email and name. Their names must then be spelt the same on every
+ * re-run, or a re-run makes a second order.
  */
-export function complimentaryKey(intakeId: string, email: string): string {
-  return `comp:${intakeId}:${email.toLowerCase()}`;
+export function complimentaryKey(intakeId: string, email: string, sharedName?: string): string {
+  const base = `comp:${intakeId}:${email.toLowerCase()}`;
+  return sharedName === undefined ? base : `${base}:${sharedName.trim().replace(/\s+/g, " ").toLowerCase()}`;
 }

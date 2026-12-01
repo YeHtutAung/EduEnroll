@@ -59,6 +59,7 @@ describe("parseComplimentaryRows", () => {
           distance: "10km",
           tierLevel: "Early Bird - 10KM",
           size: "XL",
+          sharesEmail: false,
         },
       ],
     });
@@ -97,7 +98,37 @@ describe("parseComplimentaryRows", () => {
   it("refuses the same email twice, in any case", () => {
     const result = parse(`${HEADER}\nA,09123456789,a@b.co,5KM,M\nB,09123456780,A@B.CO,10KM,L`);
     expect(result.ok).toBe(false);
-    if (!result.ok) expect(result.errors).toEqual(["Line 3: email repeats line 2"]);
+    if (!result.ok) expect(result.errors[0]).toMatch(/^Line 3: email repeats line 2/);
+  });
+
+  it("with sharedEmail, lets two different people share an email and marks both", () => {
+    const result = parseComplimentaryRows(
+      parseCsv(`${HEADER}\nA,09123456789,a@b.co,5KM,M\nB,09123456780,A@B.CO,10KM,L\nC,09123456781,c@b.co,5KM,S`),
+      TIERS,
+      SIZES,
+      { sharedEmail: true },
+    );
+    expect(result.ok && result.rows.map((r) => [r.name, r.sharesEmail])).toEqual([
+      ["A", true],
+      ["B", true],
+      ["C", false],
+    ]);
+  });
+
+  it("with sharedEmail, still refuses the same person twice", () => {
+    const result = parseComplimentaryRows(
+      parseCsv(`${HEADER}\nMya  Mya,09123456789,a@b.co,5KM,M\nmya mya,09123456780,a@b.co,10KM,L`),
+      TIERS,
+      SIZES,
+      { sharedEmail: true },
+    );
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.errors).toEqual(["Line 3: email and name repeat line 2"]);
+  });
+
+  it("names --shared-email when an email repeats without it", () => {
+    const result = parse(`${HEADER}\nA,09123456789,a@b.co,5KM,M\nB,09123456780,a@b.co,10KM,L`);
+    expect(result.ok || result.errors[0]).toContain("--shared-email");
   });
 
   it("needs no size when the event asks none per ticket", () => {
@@ -124,5 +155,9 @@ describe("parseComplimentaryRows", () => {
 describe("complimentaryKey", () => {
   it("is one key per event and email, whatever the case", () => {
     expect(complimentaryKey("intake-1", "A@B.co")).toBe("comp:intake-1:a@b.co");
+  });
+
+  it("adds the name, in any case and spacing, for a shared email", () => {
+    expect(complimentaryKey("intake-1", "A@B.co", "  Mya   Mya ")).toBe("comp:intake-1:a@b.co:mya mya");
   });
 });
