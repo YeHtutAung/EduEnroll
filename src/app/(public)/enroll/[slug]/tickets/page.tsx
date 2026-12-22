@@ -28,6 +28,8 @@ interface IntakeData {
   year: number;
   status: string;
   priority_open_at?: string | null;
+  /** Account-bound tickets (Task 13); sent by the API, not read on this page. */
+  ticket_protection?: boolean;
 }
 
 interface PageData {
@@ -167,7 +169,7 @@ export default function TicketsPage() {
     );
   }
 
-  return (
+  const template = (
     <EvTrustedOfficialTemplate
       appearance={data.appearance as never}
       intake={data.intake}
@@ -183,4 +185,6 @@ export default function TicketsPage() {
       organiserTermsSha256={data.organiser_terms_sha256 ?? null}
     />
   );
+
+  return template;
 }

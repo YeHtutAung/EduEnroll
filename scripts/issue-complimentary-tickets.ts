@@ -47,7 +47,7 @@ import { enrollmentApprovedEmail, sendEmail } from "@/lib/email";
 import { validateAttendees, type AttendeeField } from "@/lib/enrollment/attendees";
 import { buildEnrollmentUpdatePayload } from "@/server/enrollment/formDataMapper";
 import { issueTicketsForEnrollment } from "@/server/tickets/issueTickets";
-import { buildEticketEmailAttachment } from "@/server/tickets/eticketEmailAttachment";
+import { buildTicketEmailParts } from "@/server/tickets/eticketEmailAttachment";
 import { loadEmailRunners } from "@/server/notifications/eventEmailRunners";
 import { loadEventEmailTerms } from "@/server/notifications/eventEmailTerms";
 import { loadEventEmailImages } from "@/server/notifications/eventEmailImages";
@@ -123,13 +123,14 @@ async function main() {
 
   const { data: intake } = (await supabase
     .from("intakes")
-    .select("id, name")
+    .select("id, name, ticket_protection")
     .eq("tenant_id", tenant.id)
     .eq("slug", intakeSlug)
-    .maybeSingle()) as { data: { id: string; name: string } | null };
+    .maybeSingle()) as { data: { id: string; name: string; ticket_protection: boolean | null } | null };
   if (!intake) fail(`Event "${intakeSlug}" not found for tenant "${tenantSlug}".`);
-  // Built on main, which has no account-bound tickets (intakes.ticket_protection
-  // is not in its migrations). The copy on dev checks that column instead.
+  // An account-bound event needs a buyer account on every order. This script
+  // makes guest orders, so it stops rather than create tickets nobody can open.
+  if (intake.ticket_protection) fail(`"${intakeSlug}" has account-bound tickets; this script cannot issue them.`);
 
   const { data: classRows, error: classesError } = (await supabase
     .from("classes")
@@ -359,8 +360,8 @@ async function main() {
 
     for (const [index, { row, order }] of queue.entries()) {
       try {
-        const attachment = await buildEticketEmailAttachment(order.id);
-        if (!attachment) throw new Error("no valid ticket to attach");
+        const parts = await buildTicketEmailParts(order.id);
+        if (!parts.attachment) throw new Error("no valid ticket to attach");
         const content = enrollmentApprovedEmail({
           complimentary: !standardEmail,
           studentName: row.name,
@@ -375,7 +376,7 @@ async function main() {
           tenantName: tenant.name,
           logoUrl: tenant.logo_url ?? undefined,
         });
-        const ok = await sendEmail({ to: row.email, subject: content.subject, html: content.html, attachments: [attachment] });
+        const ok = await sendEmail({ to: row.email, subject: content.subject, html: content.html, attachments: [parts.attachment] });
         if (!ok) throw new Error("email provider rejected the send");
         sent++;
         // The marker is what stops a later --send emailing this person again, so

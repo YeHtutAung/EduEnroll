@@ -65,6 +65,8 @@ interface PublicIntake {
   priority_open_at?: string | null;
   font_css_url?: string | null;
   font_family?: string | null;
+  /** Account-bound tickets (Task 13); sent by the API, not read on this page. */
+  ticket_protection?: boolean;
 }
 
 interface TenantLabels {
