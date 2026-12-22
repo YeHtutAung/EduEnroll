@@ -41,7 +41,26 @@ function redirect(request: Request, path: string): NextResponse {
   return res;
 }
 
-const withNotice = (request: Request, notice: Notice) => redirect(request, `${DEFAULT_NEXT}?notice=${notice}`);
+/**
+ * Notices after which the buyer may still finish where they started (a
+ * checkout, a /t/claim link): Google failing, Auth or the profile being
+ * briefly unavailable, or one more sign-in being needed. Those keep `next`,
+ * so /account's bootPlan resumes there once signed in. "staff" and "deleting"
+ * mean this identity can't be a buyer here; they never carry `next`, so a
+ * checkout or a seat claim isn't silently resumed under whichever other
+ * account the buyer signs in with next.
+ */
+const KEEPS_NEXT: ReadonlySet<Notice> = new Set<Notice>(["google_failed", "retry_profile", "sign_in_again"]);
+
+/**
+ * /account?notice=X, plus `&next=` when the notice keeps it and `next` (already
+ * through safeNext()) isn't the default.
+ */
+function withNotice(request: Request, notice: Notice, next: string): NextResponse {
+  const query = new URLSearchParams({ notice });
+  if (KEEPS_NEXT.has(notice) && next !== DEFAULT_NEXT) query.set("next", next);
+  return redirect(request, `${DEFAULT_NEXT}?${query.toString()}`);
+}
 
 type Client = ReturnType<typeof createClient>;
 
@@ -95,7 +114,7 @@ export async function GET(request: Request): Promise<NextResponse> {
   const next = safeNext(params.get("next"));
 
   // No code: the buyer cancelled at Google, or Google/Auth sent an error.
-  if (!code) return withNotice(request, "google_failed");
+  if (!code) return withNotice(request, "google_failed", next);
 
   const supabase = createClient();
 
@@ -108,19 +127,19 @@ export async function GET(request: Request): Promise<NextResponse> {
   }
   if (!accessToken) {
     console.error(`[${LOG}] code exchange failed`);
-    return withNotice(request, "google_failed");
+    return withNotice(request, "google_failed", next);
   }
 
   // The same rule as the profile route: Auth must accept this exact token.
   const accepted = await acceptToken(accessToken);
   if (accepted.kind === "rejected") {
     await signOutLocal(supabase);
-    return withNotice(request, "google_failed");
+    return withNotice(request, "google_failed", next);
   }
   if (accepted.kind === "unavailable") {
     // Keep the session: /account retries the profile POST.
     console.error(`[${LOG}] Auth getUser unavailable`);
-    return withNotice(request, "retry_profile");
+    return withNotice(request, "retry_profile", next);
   }
 
   let result: EnsureResult;
@@ -136,7 +155,7 @@ export async function GET(request: Request): Promise<NextResponse> {
     // exchange made; re-issue it onto this response's cookies.
     if (!(await settleReissue(result.reissue, LOG))) {
       await signOutLocal(supabase);
-      return withNotice(request, "sign_in_again");
+      return withNotice(request, "sign_in_again", next);
     }
     return redirect(request, next);
   }
@@ -144,13 +163,13 @@ export async function GET(request: Request): Promise<NextResponse> {
   switch (result.code) {
     case "FORBIDDEN":
       await signOutLocal(supabase);
-      return withNotice(request, result.reason === "staff" ? "staff" : "google_failed");
+      return withNotice(request, result.reason === "staff" ? "staff" : "google_failed", next);
     case "DELETION_IN_PROGRESS":
       await signOutLocal(supabase);
-      return withNotice(request, "deleting");
+      return withNotice(request, "deleting", next);
     case "SERVER":
     default:
       // Keep the session: /account retries the profile POST.
-      return withNotice(request, "retry_profile");
+      return withNotice(request, "retry_profile", next);
   }
 }
