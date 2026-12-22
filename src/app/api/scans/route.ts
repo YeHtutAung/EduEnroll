@@ -45,7 +45,7 @@ interface TicketRow {
   holder_buyer_id: string | null;
   classes: { event_date: string | null; end_time: string | null } | null;
   intakes: { ticket_protection: boolean } | null;
-  enrollments: { buyer_id: string | null } | null;
+  enrollments: { buyer_id: string | null; collected_at: string | null } | null;
 }
 
 interface ScanBody {
@@ -175,7 +175,7 @@ export async function POST(request: NextRequest) {
   const { data: ticket, error: loadError } = (await supabase
     .from("tickets")
     .select(
-      "id, intake_id, status, exp, first_scan_at, first_scan_gate, holder_buyer_id, classes(event_date, end_time), intakes(ticket_protection), enrollments(buyer_id)",
+      "id, intake_id, status, exp, first_scan_at, first_scan_gate, holder_buyer_id, classes(event_date, end_time), intakes(ticket_protection), enrollments(buyer_id, collected_at)",
     )
     .eq("id", jti)
     .eq("tenant_id", tenantId)
@@ -193,6 +193,12 @@ export async function POST(request: NextRequest) {
   ) {
     return notFound();
   }
+
+  // ── 5a. Physical ticket collected ───────────────────────────────────────────
+  // The buyer took a physical ticket for this order before event day; it
+  // replaces the e-ticket, so the QR no longer admits. enrollment_id is NOT
+  // NULL, so a missing order embed is never read as "not collected".
+  if (!ticket.enrollments || ticket.enrollments.collected_at) return notFound();
 
   // ── 5b. Account-bound tickets ───────────────────────────────────────────────
   // intake_id is NOT NULL, so a missing embed is a load fault, not an

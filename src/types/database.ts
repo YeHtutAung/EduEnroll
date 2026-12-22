@@ -310,6 +310,10 @@ export interface Enrollment {
   enrolled_at: string;
   internal_test_at: string | null;
   internal_test_reason: string | null;
+  // Physical ticket handed over for the whole order. Not the order or payment status.
+  collected_at: string | null;
+  collected_by: string | null;
+  collected_by_name: string | null;
   // Terms of Sale consent — null on orders placed before consent existed.
   terms_accepted_at: string | null;
   terms_version: string | null;
@@ -598,6 +602,7 @@ export interface Database {
         Insert: Omit<
           Enrollment,
           "id" | "enrollment_ref" | "enrolled_at" | "internal_test_at" | "internal_test_reason"
+          | "collected_at" | "collected_by" | "collected_by_name"
         >;
         Update: Partial<Omit<Enrollment, "id" | "enrollment_ref" | "enrolled_at">>;
       };
