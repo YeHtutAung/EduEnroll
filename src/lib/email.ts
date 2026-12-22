@@ -862,7 +862,7 @@ export function seatGivenBackEmail(params: {
   const tier = escapeEmailText(params.tier);
   const org = escapeEmailText(params.tenantName);
   return {
-    subject: `A ${params.tier} seat was given back to you`,
+    subject: `Your ${params.tier} seat was given back to you`,
     html: baseLayout(`
       <div style="text-align: center; margin-bottom: 24px;">
         <h1 style="margin: 0; font-size: 22px; color: #1a1a1a;">A seat was given back to you</h1>
