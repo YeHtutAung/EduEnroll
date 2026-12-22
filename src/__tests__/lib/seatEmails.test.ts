@@ -36,10 +36,15 @@ describe("seatClaimedEmail", () => {
 describe("seatGivenBackEmail", () => {
   it("names the tier in the subject and tells the leader to open My Tickets", () => {
     const { subject, html } = seatGivenBackEmail({ tier: "VIP", tenantName: "Sky Festival" });
-    expect(subject).toBe("A VIP seat was given back to you");
+    expect(subject).toBe("Your VIP seat was given back to you");
     expect(html).toContain("A seat you shared was given back to you.");
     expect(html).toContain("My Tickets");
     expect(html).toMatch(/[က-႟]/);
+  });
+
+  it("reads correctly when the tier starts with a vowel", () => {
+    const { subject } = seatGivenBackEmail({ tier: "Account Test GA", tenantName: "Org" });
+    expect(subject).toBe("Your Account Test GA seat was given back to you");
   });
 
   it("escapes the tier and the organiser, and contains no @", () => {
