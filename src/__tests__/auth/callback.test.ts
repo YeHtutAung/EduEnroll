@@ -187,7 +187,7 @@ describe("ensureBuyerProfile's answer", () => {
     ensureBuyerProfile.mockResolvedValue({ ok: true, status: 201, profile: PROFILE, reissue });
     if (verify === "throw") cookieClient.auth.verifyOtp.mockRejectedValue(new Error(HASH));
     else if (verify) cookieClient.auth.verifyOtp.mockResolvedValue(verify);
-    expectRedirect(await GET(req(withCode("/account/tickets"))), "/account?notice=sign_in_again");
+    expectRedirect(await GET(req(withCode("/account/tickets"))), "/account?notice=sign_in_again&next=%2Faccount%2Ftickets");
   });
 
   it("403 staff → sign out locally, staff", async () => {
@@ -224,6 +224,78 @@ describe("ensureBuyerProfile's answer", () => {
     cookieClient.auth.signOut.mockRejectedValue(new Error("network"));
     expectRedirect(await GET(req(withCode())), "/account?notice=deleting");
   });
+});
+
+// ─── Notices keep the buyer's `next` where resuming makes sense ─────────────
+// A Google sign-in started on a protected checkout or a /t/claim link must
+// return there after a transient failure, not on My tickets. google_failed,
+// retry_profile and sign_in_again carry the safeNext()-checked `next`; staff
+// and deleting never do; the default /account is never added.
+describe("notices carry next", () => {
+  const CHECKOUT = "/enroll/sky-2026/checkout?tier=a&qty=2";
+  const CLAIM = "/t/claim?token=abc";
+  const enc = encodeURIComponent;
+
+  it.each([
+    ["no code", () => {}, "?next=" + enc(CHECKOUT), "google_failed"],
+    [
+      "exchange error",
+      () => cookieClient.auth.exchangeCodeForSession.mockResolvedValue({ data: { session: null }, error: { status: 400 } }),
+      withCode(CHECKOUT),
+      "google_failed",
+    ],
+    ["rejected token", () => acceptToken.mockResolvedValue({ kind: "rejected" }), withCode(CHECKOUT), "google_failed"],
+    [
+      "403 unconfirmed",
+      () => ensureBuyerProfile.mockResolvedValue({ ok: false, status: 403, code: "FORBIDDEN", reason: "unconfirmed" }),
+      withCode(CHECKOUT),
+      "google_failed",
+    ],
+    ["Auth unavailable", () => acceptToken.mockResolvedValue({ kind: "unavailable" }), withCode(CHECKOUT), "retry_profile"],
+    [
+      "503",
+      () => ensureBuyerProfile.mockResolvedValue({ ok: false, status: 503, code: "SERVER" }),
+      withCode(CHECKOUT),
+      "retry_profile",
+    ],
+    [
+      "re-issue failed",
+      () => ensureBuyerProfile.mockResolvedValue({ ok: true, status: 201, profile: PROFILE, reissue: null }),
+      withCode(CHECKOUT),
+      "sign_in_again",
+    ],
+  ])("%s → /account?notice=…&next=<checkout>", async (_n, arrange, query, notice) => {
+    arrange();
+    expectRedirect(await GET(req(query)), `/account?notice=${notice}&next=${enc(CHECKOUT)}`);
+  });
+
+  it("a /t/claim next survives a retry_profile", async () => {
+    acceptToken.mockResolvedValue({ kind: "unavailable" });
+    const res = await GET(req(withCode(CLAIM)));
+    expectRedirect(res, `/account?notice=retry_profile&next=${enc(CLAIM)}`);
+    expect(new URL(res.headers.get("location")!).searchParams.get("next")).toBe(CLAIM);
+  });
+
+  it.each([
+    ["staff", { ok: false, status: 403, code: "FORBIDDEN", reason: "staff" }],
+    ["deleting", { ok: false, status: 409, code: "DELETION_IN_PROGRESS" }],
+  ])("%s never carries next", async (notice, answer) => {
+    ensureBuyerProfile.mockResolvedValue(answer);
+    expectRedirect(await GET(req(withCode(CHECKOUT))), `/account?notice=${notice}`);
+  });
+
+  it("the default /account is not added", async () => {
+    acceptToken.mockResolvedValue({ kind: "unavailable" });
+    expectRedirect(await GET(req(withCode("/account"))), "/account?notice=retry_profile");
+  });
+
+  it.each(["//evil.example", "/\\evil", "https://evil.example", "/%2F%2Fevil"])(
+    "an unsafe next=%s is dropped from the notice",
+    async (next) => {
+      acceptToken.mockResolvedValue({ kind: "unavailable" });
+      expectRedirect(await GET(req(withCode(next))), "/account?notice=retry_profile");
+    },
+  );
 });
 
 describe("no open redirect", () => {
