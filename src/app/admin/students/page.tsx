@@ -12,6 +12,7 @@ import { formatCurrencySimple, resolveEmailFromFormData } from "@/lib/utils";
 import EmailTypoHint from "@/components/enrollment/EmailTypoHint";
 import type { EnrollmentStatus, Intake, JlptLevel, PaymentStatus } from "@/types/database";
 import PhysicalTicketCollected, { CollectedBadge, type CollectedState } from "./PhysicalTicketCollected";
+import { createStudentsLoader } from "./studentsLoader";
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
@@ -976,26 +977,36 @@ export default function StudentsPage() {
   }, [filters.intakeId, intakes]);
 
   // ── Fetch students ─────────────────────────────────────────────────────────
-  const fetchStudents = useCallback(async () => {
-    setLoading(true);
-    setError(null);
-    try {
-      const qs = buildQS(filters, page);
-      const res = await fetch(`/api/admin/students?${qs}`);
-      if (!res.ok) throw new Error(`${res.status}`);
-      const json = await res.json();
-      setStudents(json.data ?? []);
-      setPagination(json.pagination ?? null);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to load students.");
-    } finally {
-      setLoading(false);
-    }
+  // One loader for the page's lifetime: a new load aborts the one in flight,
+  // and only the latest reply is shown (filters changed quickly could
+  // otherwise land an older, unfiltered reply last).
+  const studentsLoaderRef = useRef<ReturnType<typeof createStudentsLoader<StudentRow, Pagination>> | null>(null);
+  if (!studentsLoaderRef.current) {
+    studentsLoaderRef.current = createStudentsLoader<StudentRow, Pagination>({
+      // Wrapped so fetch is not called with the deps object as `this`.
+      fetch: (input, init) => fetch(input, init),
+      onStart: () => {
+        setLoading(true);
+        setError(null);
+      },
+      onData: (json) => {
+        setStudents(json.data ?? []);
+        setPagination(json.pagination ?? null);
+      },
+      onError: (message) => setError(message),
+      onSettled: () => setLoading(false),
+    });
+  }
+
+  const fetchStudents = useCallback(() => {
+    void studentsLoaderRef.current?.load(buildQS(filters, page));
   }, [filters, page]);
 
   useEffect(() => {
     fetchStudents();
   }, [fetchStudents]);
+
+  useEffect(() => () => studentsLoaderRef.current?.cancel(), []);
 
   // ── Export Excel ───────────────────────────────────────────────────────────
   async function handleExport() {
