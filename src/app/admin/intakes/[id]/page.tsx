@@ -14,6 +14,8 @@ import { formatCurrencySimple } from "@/lib/utils";
 import { useTenantLabels } from "@/components/admin/TenantLabelsContext";
 import { useRole } from "@/components/admin/RoleContext";
 import AccountBoundToggle from "@/components/admin/AccountBoundToggle";
+import QrFormatSelect from "@/components/admin/QrFormatSelect";
+import { isTicketQrFormat, type TicketQrFormat } from "@/lib/tickets/qrPayload";
 import { createClient } from "@/lib/supabase/client";
 import { mm } from "@/lib/mm-labels";
 import { EMAIL_TERMS_MAX, ORGANISER_TERMS_MAX } from "@/lib/legal/terms";
@@ -1123,6 +1125,7 @@ export default function IntakeDetailPage({
   const [editFontCssUrl, setEditFontCssUrl] = useState("");
   const [editFontFamily, setEditFontFamily] = useState("");
   const [editTicketProtection, setEditTicketProtection] = useState(false);
+  const [editQrFormat, setEditQrFormat] = useState<TicketQrFormat>("uuid");
   // From GET /api/intakes/[id]. Missing (an older server) counts as true, so
   // the switch is disabled rather than offered; the database decides anyway.
   const [hasOrders, setHasOrders] = useState(true);
@@ -1526,7 +1529,16 @@ export default function IntakeDetailPage({
     setEditFontCssUrl(intake.font_css_url ?? "");
     setEditFontFamily(intake.font_family ?? "");
     setEditTicketProtection(intake.ticket_protection === true);
+    setEditQrFormat(savedQrFormat(intake));
     setEditingIntake(true);
+  }
+
+  // Account-bound tickets need the signed QR (intakes_ticket_protection_needs_jwt).
+  // Switching protection off leaves the format as chosen; the organiser can move
+  // it back to the ticket id themselves.
+  function handleTicketProtectionChange(value: boolean) {
+    setEditTicketProtection(value);
+    if (value) setEditQrFormat("jwt");
   }
 
   async function handleSaveIntake(e: React.FormEvent) {
@@ -1560,6 +1572,11 @@ export default function IntakeDetailPage({
         // event has orders (409, shown as the toast below).
         if (editTicketProtection !== (intake?.ticket_protection === true)) {
           payload.ticket_protection = editTicketProtection;
+        }
+        // Same rule: only sent when changed. Turning protection on moves the
+        // choice to the signed code (see handleTicketProtectionChange).
+        if (editQrFormat !== savedQrFormat(intake)) {
+          payload.ticket_qr_format = editQrFormat;
         }
       }
       const res = await fetch(`/api/intakes/${params.id}`, {
@@ -2470,7 +2487,19 @@ export default function IntakeDetailPage({
                   <AccountBoundToggle
                     checked={editTicketProtection}
                     hasOrders={hasOrders}
-                    onChange={setEditTicketProtection}
+                    onChange={handleTicketProtectionChange}
+                  />
+                </div>
+              )}
+
+              {/* Ticket QR code — events only, same gate */}
+              {showInterest && (
+                <div className="border-t border-gray-100 pt-4">
+                  <QrFormatSelect
+                    value={editQrFormat}
+                    hasOrders={hasOrders}
+                    ticketProtection={editTicketProtection}
+                    onChange={setEditQrFormat}
                   />
                 </div>
               )}
@@ -2525,4 +2554,10 @@ export default function IntakeDetailPage({
       )}
     </div>
   );
+}
+
+/** The event's saved QR format; an unreadable value is shown as the default. */
+function savedQrFormat(intake: Intake | null): TicketQrFormat {
+  const format = intake?.ticket_qr_format;
+  return isTicketQrFormat(format) ? format : "uuid";
 }
