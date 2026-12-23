@@ -61,14 +61,24 @@ describe("PATCH /api/intakes/[id] — ticket_protection", () => {
     expect(capture.payload).toBeNull();
   });
 
-  it.each([[true], [false]])("an owner can set it to %s", async (value) => {
+  it("an owner can switch it on, which also selects the signed QR format", async () => {
     const capture: Capture = { payload: null };
     vi.mocked(requireOwner).mockResolvedValue(
-      ctx(patchSupabase({ data: { id: "intake-1", ticket_protection: value } }, capture)),
+      ctx(patchSupabase({ data: { id: "intake-1", ticket_protection: true } }, capture)),
     );
-    const res = await PATCH(request({ ticket_protection: value }) as never, params);
+    const res = await PATCH(request({ ticket_protection: true }) as never, params);
     expect(res.status).toBe(200);
-    expect(capture.payload).toEqual({ ticket_protection: value });
+    expect(capture.payload).toEqual({ ticket_protection: true, ticket_qr_format: "jwt" });
+  });
+
+  it("an owner can switch it off, leaving the QR format alone", async () => {
+    const capture: Capture = { payload: null };
+    vi.mocked(requireOwner).mockResolvedValue(
+      ctx(patchSupabase({ data: { id: "intake-1", ticket_protection: false } }, capture)),
+    );
+    const res = await PATCH(request({ ticket_protection: false }) as never, params);
+    expect(res.status).toBe(200);
+    expect(capture.payload).toEqual({ ticket_protection: false });
   });
 
   it("is not sent when absent", async () => {
