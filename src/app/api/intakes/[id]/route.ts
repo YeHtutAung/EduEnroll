@@ -172,8 +172,10 @@ export async function PATCH(
   // for both protection and 'uuid' is refused before any write.
   //
   // Refused once the event has orders: buyers already hold QRs in the old
-  // format, and the gate's scanner would stop reading them. A deliberate change
-  // with re-sent e-tickets stays an operator task (scripts/resend-etickets.ts).
+  // format, and the gate's scanner would stop reading them. The count below
+  // answers the common case before any write; the trigger
+  // intakes_lock_ticket_qr_format is the actual control, because an order can
+  // commit between that count and the UPDATE (mapped to the same 409 below).
   const formatInBody = "ticket_qr_format" in (body as object);
   if (formatInBody) {
     if (!isTicketQrFormat(ticket_qr_format)) {
@@ -195,10 +197,7 @@ export async function PATCH(
     const blocked = await formatChangeBlocked(supabase, tenantId, params.id, update.ticket_qr_format!);
     if (blocked === "missing") return notFound("Intake");
     if (blocked === "orders") {
-      return NextResponse.json(
-        { error: "Conflict", message: "This event already has orders, so the QR format can't be changed." },
-        { status: 409 },
-      );
+      return NextResponse.json({ error: "Conflict", message: QR_FORMAT_LOCKED_MESSAGE }, { status: 409 });
     }
   }
 
@@ -218,6 +217,9 @@ export async function PATCH(
     // found", or as a raw P0001. Neither tells them their date is the problem.
     const windowMessage = priorityWindowMessage(error);
     if (windowMessage) return badRequest(windowMessage);
+    if (qrFormatLocked(error)) {
+      return NextResponse.json({ error: "Conflict", message: QR_FORMAT_LOCKED_MESSAGE }, { status: 409 });
+    }
     const protectionMessage = ticketProtectionMessage(error);
     if (protectionMessage) {
       return NextResponse.json({ error: "Conflict", message: protectionMessage }, { status: 409 });
@@ -273,6 +275,17 @@ function ticketProtectionMessage(error: unknown): string | null {
     return "Account-bound tickets need the signed QR format.";
   }
   return null;
+}
+
+const QR_FORMAT_LOCKED_MESSAGE = "This event already has orders, so the QR format can't be changed.";
+
+/**
+ * The trigger intakes_lock_ticket_qr_format (20261223130000_intake_qr_format_lock.sql)
+ * raises `ticket_qr_format_locked` (P0001) when the event has orders.
+ */
+function qrFormatLocked(error: unknown): boolean {
+  const e = (error ?? {}) as { message?: string; details?: string };
+  return `${e.message ?? ""} ${e.details ?? ""}`.includes("ticket_qr_format_locked");
 }
 
 /**

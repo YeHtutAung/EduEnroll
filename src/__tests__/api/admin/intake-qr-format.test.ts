@@ -156,6 +156,19 @@ describe("PATCH /api/intakes/[id] — ticket_qr_format", () => {
     expect(w.written).toEqual({ ticket_protection: true, ticket_qr_format: "jwt" });
   });
 
+  it("an order committed after the count: the trigger's ticket_qr_format_locked → the same 409", async () => {
+    const w = world({
+      stored: "uuid",
+      updateResult: { data: null, error: { code: "P0001", message: "ticket_qr_format_locked" } },
+    });
+    const res = await patch(w, { ticket_qr_format: "jwt" });
+    expect(res.status).toBe(409);
+    expect(await res.json()).toEqual({
+      error: "Conflict",
+      message: "This event already has orders, so the QR format can't be changed.",
+    });
+  });
+
   it("the ticket id on a protected event → the CHECK's 409", async () => {
     const w = world({
       stored: "jwt",
