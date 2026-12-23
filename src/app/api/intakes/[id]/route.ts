@@ -3,6 +3,7 @@ import { requireAuth, requireOwner, badRequest, notFound, type AuthContext } fro
 import type { Intake, IntakeStatus } from "@/types/database";
 import { EMAIL_TERMS_MAX, normaliseOrganiserTerms, ORGANISER_TERMS_MAX } from "@/lib/legal/terms";
 import { validateEventFont } from "@/lib/eventFont";
+import { isTicketQrFormat } from "@/lib/tickets/qrPayload";
 
 const VALID_STATUSES: IntakeStatus[] = ["draft", "open", "closed"];
 
@@ -41,7 +42,8 @@ export async function GET(
 // Partially update an intake. All body fields are optional.
 //
 // Allowed fields: name, year, status, hero_image_url, priority_open_at, organiser_terms,
-// email_terms, font_css_url + font_family (together), ticket_protection
+// email_terms, font_css_url + font_family (together), ticket_protection,
+// ticket_qr_format
 
 export async function PATCH(
   request: NextRequest,
@@ -60,7 +62,7 @@ export async function PATCH(
     return badRequest("Request body must be valid JSON.");
   }
 
-  const { name, year, status, hero_image_url, priority_open_at, organiser_terms, email_terms, font_css_url, font_family, ticket_protection } = body as Record<
+  const { name, year, status, hero_image_url, priority_open_at, organiser_terms, email_terms, font_css_url, font_family, ticket_protection, ticket_qr_format } = body as Record<
     string,
     unknown
   >;
@@ -163,8 +165,41 @@ export async function PATCH(
     update.ticket_protection = ticket_protection;
   }
 
+  // ticket_qr_format — what the e-ticket QR encodes (src/lib/tickets/qrPayload.ts).
+  // New events default to 'uuid' for third-party list scanners (owner decision
+  // 2026-12-23); 'jwt' is set on the organiser's request. Account-bound tickets
+  // need 'jwt', so switching protection on also switches the format, and asking
+  // for both protection and 'uuid' is refused before any write.
+  //
+  // Refused once the event has orders: buyers already hold QRs in the old
+  // format, and the gate's scanner would stop reading them. A deliberate change
+  // with re-sent e-tickets stays an operator task (scripts/resend-etickets.ts).
+  const formatInBody = "ticket_qr_format" in (body as object);
+  if (formatInBody) {
+    if (!isTicketQrFormat(ticket_qr_format)) {
+      return badRequest("ticket_qr_format must be one of: uuid, jwt.");
+    }
+    if (ticket_protection === true && ticket_qr_format !== "jwt") {
+      return badRequest("Account-bound tickets need the signed QR format.");
+    }
+    update.ticket_qr_format = ticket_qr_format;
+  } else if (ticket_protection === true) {
+    update.ticket_qr_format = "jwt";
+  }
+
   if (Object.keys(update).length === 0) {
     return badRequest("No valid fields provided for update.");
+  }
+
+  if (formatInBody) {
+    const blocked = await formatChangeBlocked(supabase, tenantId, params.id, update.ticket_qr_format!);
+    if (blocked === "missing") return notFound("Intake");
+    if (blocked === "orders") {
+      return NextResponse.json(
+        { error: "Conflict", message: "This event already has orders, so the QR format can't be changed." },
+        { status: 409 },
+      );
+    }
   }
 
   const { data, error } = await supabase
@@ -238,6 +273,28 @@ function ticketProtectionMessage(error: unknown): string | null {
     return "Account-bound tickets need the signed QR format.";
   }
   return null;
+}
+
+/**
+ * Whether a requested QR format change must be refused. Re-sending the stored
+ * format is not a change and passes, so the edit form can always send it. The
+ * order count fails closed (intakeHasOrders answers true on error).
+ */
+async function formatChangeBlocked(
+  supabase: AuthContext["supabase"],
+  tenantId: string,
+  intakeId: string,
+  format: string,
+): Promise<"missing" | "orders" | null> {
+  const { data, error } = (await supabase
+    .from("intakes")
+    .select("ticket_qr_format")
+    .eq("id", intakeId)
+    .eq("tenant_id", tenantId)
+    .single()) as { data: { ticket_qr_format: unknown } | null; error: unknown };
+  if (error || !data) return "missing";
+  if (data.ticket_qr_format === format) return null;
+  return (await intakeHasOrders(supabase, intakeId)) ? "orders" : null;
 }
 
 /**
