@@ -4,6 +4,7 @@ import { Suspense, useEffect, useState, useCallback } from "react";
 import { useSearchParams } from "next/navigation";
 import Link from "next/link";
 import type { StatusLookupCopy } from "@/lib/enrollment/orderWording";
+import DiscountRow from "@/components/payments/DiscountRow";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -21,6 +22,9 @@ export interface StatusResponse {
   class_level: string | null;
   fee_amount: number | null;
   fee_formatted: string | null;
+  currency?: string;
+  discount_amount?: number;
+  promo_code?: string | null;
   status: string;
   status_label_en: string;
   status_label_mm: string;
@@ -252,6 +256,12 @@ export function EnrollmentDetails({ data, personLabel }: CardProps) {
           <span className="font-myanmar font-semibold text-gray-900">{data.fee_formatted}</span>
         </div>
       )}
+      <DiscountRow
+        amount={data.discount_amount}
+        code={data.promo_code}
+        currency={data.currency ?? "MMK"}
+        className="flex justify-between text-sm text-gray-500"
+      />
     </div>
   );
 }
