@@ -33,6 +33,24 @@ const inputOf = (c: PromoCodeView): PromoCodeInput => ({
   start_date: c.start_date, end_date: c.end_date, max_uses: c.max_uses, is_active: c.is_active,
 });
 
+const UNREADABLE: Record<string, string> = {
+  "promo-value": "Enter the discount as a number.",
+  "promo-start": "Finish the first day, or clear it.",
+  "promo-end": "Finish the last day, or clear it.",
+  "promo-limit": "Enter the use limit as a number, or clear it.",
+};
+
+/**
+ * The browser gives "" for a half-typed date or number, the same as for an empty
+ * field. Without this check a code would quietly be saved with no end or no limit.
+ */
+export function unreadableField(fields: Iterable<{ id: string; validity?: { badInput: boolean } }>): string | null {
+  for (const field of Array.from(fields)) {
+    if (field.validity?.badInput) return UNREADABLE[field.id] ?? "Check the details.";
+  }
+  return null;
+}
+
 export default function PromoCodeForm({ code, events, currency, onClose, onSave }: Props) {
   const [text, setText] = useState(code?.code ?? "");
   const [type, setType] = useState(code?.discount_type ?? "percent");
@@ -51,8 +69,10 @@ export default function PromoCodeForm({ code, events, currency, onClose, onSave 
     return () => document.removeEventListener("keydown", onKey);
   }, [onClose]);
 
-  async function submit(e: React.FormEvent) {
+  async function submit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
+    const unreadable = unreadableField(e.currentTarget.querySelectorAll("input"));
+    if (unreadable) return setError(unreadable);
     const parsed = parsePromoCode({
       code: text,
       discount_type: type,
