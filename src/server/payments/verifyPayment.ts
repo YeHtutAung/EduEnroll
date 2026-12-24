@@ -2,6 +2,7 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { tenantLinkOrigin } from "@/lib/origin";
 import { issueTicketsForEnrollment } from "@/server/tickets/issueTickets";
 import type { Enrollment, Payment, PaymentStatus, EnrollmentStatus } from "@/types/database";
+import { loadTicketAmounts } from "@/server/payments/orderPrice";
 
 interface VerifierContext {
   verifiedByHuman: string | null;
@@ -80,6 +81,9 @@ export async function verifyPayment(input: VerifyPaymentInput): Promise<VerifyPa
     classLevel = cls?.level ?? "";
     totalFee = (cls?.fee_amount ?? 0) * (enrollment.quantity ?? 1);
   }
+
+  // Messages quote the tickets after any promo discount.
+  totalFee = (await loadTicketAmounts(admin, enrollment.id, totalFee)).netTickets;
 
   const feeFormatted = totalFee > 0
     ? `${String(totalFee).replace(/\B(?=(\d{3})+(?!\d))/g, ",")} ${tenantInfo.currency}`

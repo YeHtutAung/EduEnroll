@@ -4,6 +4,7 @@ import hitpay from "@/lib/hitpay";
 import { issueTicketsForEnrollment } from "@/server/tickets/issueTickets";
 import { dispatchPaymentApproved } from "@/server/notifications/dispatchPaymentApproved";
 import { resolveEmailFromFormData, resolvePhoneFromFormData } from "@/lib/utils";
+import { loadTicketAmounts } from "@/server/payments/orderPrice";
 
 // ─── POST /api/webhooks/hitpay ────────────────────────────────────────────────
 // HitPay payment webhook. Verifies HMAC-SHA256 signature, confirms enrollment.
@@ -175,7 +176,8 @@ export async function POST(request: NextRequest) {
       classLevel = items
         .map((i) => (i.quantity > 1 ? `${i.classes?.level ?? "?"} x${i.quantity}` : (i.classes?.level ?? "?")))
         .join(", ");
-      const total = items.reduce((s, i) => s + i.fee_amount * i.quantity, 0);
+      const subtotal = items.reduce((s, i) => s + i.fee_amount * i.quantity, 0);
+      const total = (await loadTicketAmounts(supabase, payment.enrollment_id, subtotal)).netTickets;
       feeFormatted = `${String(total).replace(/\B(?=(\d{3})+(?!\d))/g, ",")} ${tenantCurrency}`;
     }
   } else {
@@ -186,7 +188,8 @@ export async function POST(request: NextRequest) {
       .single()) as { data: { level: string; fee_amount: number } | null; error: unknown };
     if (cls) {
       classLevel = cls.level;
-      const total = cls.fee_amount * (enrollment.quantity ?? 1);
+      const subtotal = cls.fee_amount * (enrollment.quantity ?? 1);
+      const total = (await loadTicketAmounts(supabase, payment.enrollment_id, subtotal)).netTickets;
       feeFormatted = `${String(total).replace(/\B(?=(\d{3})+(?!\d))/g, ",")} ${tenantCurrency}`;
     }
   }

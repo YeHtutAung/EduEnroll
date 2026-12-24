@@ -16,6 +16,7 @@ import {
 import { tenantLinkOrigin } from "@/lib/origin";
 import { loadEventEmailTerms } from "@/server/notifications/eventEmailTerms";
 import { loadEventEmailImages } from "@/server/notifications/eventEmailImages";
+import { loadTicketAmounts } from "@/server/payments/orderPrice";
 
 // ─── GET /api/webhooks/abank ────────────────────────────────
 // ABank calls this URL (GET) after payment completes.
@@ -180,7 +181,8 @@ export async function GET(request: NextRequest) {
           classLevel = items
             .map((i) => (i.quantity > 1 ? `${i.classes?.level ?? "?"} x${i.quantity}` : (i.classes?.level ?? "?")))
             .join(", ");
-          const total = items.reduce((s, i) => s + i.fee_amount * i.quantity, 0);
+          const subtotal = items.reduce((s, i) => s + i.fee_amount * i.quantity, 0);
+          const total = (await loadTicketAmounts(supabase, payment.enrollment_id, subtotal)).netTickets;
           feeFormatted = String(total).replace(/\B(?=(\d{3})+(?!\d))/g, ",");
         }
       } else {
@@ -191,7 +193,8 @@ export async function GET(request: NextRequest) {
           .single()) as { data: { level: string; fee_amount: number } | null; error: unknown };
         if (cls) {
           classLevel = cls.level;
-          const total = cls.fee_amount * (enrollment.quantity ?? 1);
+          const subtotal = cls.fee_amount * (enrollment.quantity ?? 1);
+          const total = (await loadTicketAmounts(supabase, payment.enrollment_id, subtotal)).netTickets;
           feeFormatted = String(total).replace(/\B(?=(\d{3})+(?!\d))/g, ",");
         }
       }

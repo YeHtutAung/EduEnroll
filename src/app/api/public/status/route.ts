@@ -8,6 +8,8 @@ import type { PaymentStatus } from "@/types/database";
 import { loadPartialPayment } from "@/server/payments/partialPayment";
 import { enrollmentStatusLabels, statusNotFoundMessage } from "@/lib/enrollment/orderWording";
 import { clientIpFrom, publicEnrollmentLookupLimiter } from "@/lib/rateLimit";
+import { computePlatformFee } from "@/server/payments/platformFee";
+import { orderAmounts, type OrderPriceRow } from "@/server/payments/orderAmounts";
 
 // The answer is about one buyer's order, so no shared cache may keep a copy.
 const NO_STORE = { "Cache-Control": "no-store" };
@@ -70,7 +72,7 @@ interface EnrollmentWithClass extends Enrollment {
   } | null;
 }
 
-type EnrollmentResult = { data: EnrollmentWithClass | null; error: unknown };
+type EnrollmentResult = { data: (EnrollmentWithClass & OrderPriceRow) | null; error: unknown };
 type PaymentResult    = { data: Pick<Payment, "id" | "status" | "created_at" | "admin_note" | "received_amount" | "amount" | "platform_fee"> | null; error: unknown };
 
 // ─── GET /api/public/status?ref=NM-2026-XXXXX ─────────────────────────────────
@@ -130,7 +132,7 @@ export async function GET(request: NextRequest) {
   // ── Fetch enrollment with class info ─────────────────────────────
   const { data: enrollment, error: enrollmentError } = await supabase
     .from("enrollments")
-    .select("*, classes(id, level, fee_amount, image_url, pack_size, intakes(name, year, slug))")
+    .select("*, classes(id, level, fee_amount, image_url, pack_size, intakes(name, year, slug)), promo_redemptions(code, discount_amount)")
     .eq("enrollment_ref", ref)
     .eq("tenant_id", tenantId)
     .single() as EnrollmentResult;
@@ -239,7 +241,7 @@ export async function GET(request: NextRequest) {
   // `feeAmount` is the ticket line total in either shape. Single-class
   // responses also carry their unit price explicitly, rather than making a
   // client recover it by dividing the total by quantity.
-  const { feeAmount: displayFee, unitFeeAmount } = statusTicketAmounts(
+  const { feeAmount: liveFee, unitFeeAmount } = statusTicketAmounts(
     cartItems,
     enrollment.classes?.fee_amount ?? null,
     enrollment.quantity,
@@ -255,6 +257,21 @@ export async function GET(request: NextRequest) {
   if (tenantError || !tenantInfo) {
     console.error("[status] tenant lookup failed for", tenantId, tenantError ?? "no row");
   }
+
+  // What the order costs: its saved price once payment has started, otherwise
+  // the latest payment row, otherwise today's prices and fee settings.
+  const amounts = orderAmounts(
+    enrollment,
+    {
+      ticketSubtotal: liveFee ?? 0,
+      feeIfUnpaid: computePlatformFee(tenantInfo ?? {}, liveFee ?? 0, ticketCount),
+    },
+    paymentBlock ? { amount: paymentBlock.total_amount, platform_fee: paymentBlock.platform_fee } : null,
+  );
+  const displayFee = liveFee === null ? null : amounts.ticketSubtotal;
+  // A saved subtotal is unit price x quantity, so this is the price at that time.
+  const displayUnitFee =
+    unitFeeAmount !== null && amounts.locked ? amounts.ticketSubtotal / (enrollment.quantity || 1) : unitFeeAmount;
 
   const enrollmentLabel = enrollmentStatusLabels(tenantInfo?.org_type)[enrollment.status];
 
@@ -280,7 +297,12 @@ export async function GET(request: NextRequest) {
                         ? cartItems.map((i) => i.class_level).join(", ")
                         : (enrollment.classes?.level ?? null),
     fee_amount:          displayFee,
-    unit_fee_amount:     unitFeeAmount,
+    unit_fee_amount:     displayUnitFee,
+    discount_amount:  amounts.discount,
+    promo_code:       amounts.promoCode,
+    price_locked:     amounts.locked,
+    platform_fee:     amounts.platformFee,
+    total_amount:     amounts.total,
     fee_formatted:    displayFee != null ? formatCurrency(displayFee, tenantInfo?.currency || "MMK") : null,
     currency:         tenantInfo?.currency || "MMK",
     quantity:          enrollment.quantity ?? 1,
