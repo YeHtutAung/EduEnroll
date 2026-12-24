@@ -43,7 +43,7 @@ of the tenant that created it.
 | R11 | An order holds one use until it is rejected, which includes automatic expiry. Rejection is already final in the database, so the use can be given back safely. |
 | R12 | Archived internal test orders do not count as uses or sales. |
 | R13 | Once a code has ever been applied, its text, discount, event and start date are locked. Its end date, use limit and pause can still change. A code can be deleted only if it was never applied. |
-| R14 | Once payment starts, the order's whole price is fixed: tickets, discount and platform fee. Later edits to ticket prices or fee settings do not change it. This applies to every order, with or without a code. |
+| R14 | Once payment starts, the order's whole price is fixed: tickets, discount and platform fee. Later edits to ticket prices or fee settings do not change it. This applies to every order created after promo codes are turned on (§10), with or without a code. Older orders behave as they do today. |
 | R15 | Only the owner can create, edit, pause or delete codes. Staff can view them. |
 
 ## 3. Approach
@@ -130,7 +130,7 @@ later change. The amount to pay is always
 ### `promo_settings`
 
 One row for the whole platform, with `enabled_at`. Null, the default, means promo
-codes are off. Only `service_role` can read or write it. See §10 for why it is a
+codes and price locking are off. Only `service_role` can read or write it. See §10 for why it is a
 time and not a yes/no switch.
 
 ### Access
@@ -173,33 +173,58 @@ If a replacement code is refused, the order keeps its current code.
 Deletes the redemption. The order must be `pending_payment` and not locked, with
 no payment row. This still works when promo codes are off or the code has ended.
 
-### `lock_order_price(enrollment, tenant, subtotal, discount, fee)`
+### `lock_order_price(enrollment, tenant, subtotal, discount, fee, expected_total)`
 
 Every payment route calls this **before** calling a provider or saving a payment.
-The route works out the three figures with the shared calculator (§6) and passes
+The route works out the subtotal, discount and fee with the shared calculator (§6) and passes
 them in. The platform fee is therefore still calculated in one place only. The
 function locks the order row, then:
 
 1. **Already locked:** ignore the figures passed in and return the saved
    snapshot. Retries, reused QRs and replacement Stripe attempts all get the
-   original price.
-2. **Not locked, but a payment row exists** (payment started before this
-   release): save a snapshot from that row and return it. Use the first row with
-   a recorded part payment, otherwise the newest row still awaiting payment. Its
-   fee is `payments.platform_fee`, its subtotal is the amount minus that fee, and
-   its discount is 0. If no such row exists, continue to step 3.
-3. **Not locked:** compare the discount passed in with the saved redemption. If
-   they differ, the code changed while the route was working, so return `retry`
-   and the route recalculates once.
-4. If the subtotal differs from the redemption's `ticket_subtotal`, a ticket
-   price was edited after the code was applied. Return `price_changed`. No
-   payment starts, and the page shows the new price and asks the buyer to apply
-   the code again or remove it.
-5. Otherwise save the snapshot and return it.
+   original price, whichever provider they use.
+2. **Not covered:** the order holds no code, and it was created before
+   `enabled_at` or promo codes are off. Save nothing and return `not_covered`.
+   The route carries on exactly as it does today.
+3. **Covered, but a payment row exists without a snapshot:** this should be
+   impossible, because every route locks first. Return an error, log it and start
+   no payment.
+4. If the discount passed in differs from the saved redemption, the code changed
+   while the route was working. Return `quote_changed`.
+5. If the subtotal differs from the redemption's `ticket_subtotal`, a ticket
+   price was edited after the code was applied. Return `price_changed`. The page
+   shows the new price and asks the buyer to apply the code again or remove it.
+6. If `expected_total` was sent and differs from subtotal − discount + fee, return
+   `quote_changed`.
+7. Otherwise save the snapshot and return it.
 
-The route charges what the function returns, never its own figures. It accepts
-`pending_payment` and `partial_payment` orders. For a part-paid order the charge
-is still the remaining balance, worked out from the first payment as today.
+An order that holds a code is always covered, even if promo codes are turned off
+before the buyer pays.
+
+When a snapshot is returned, the route charges it, never its own figures. The
+function accepts `pending_payment` and `partial_payment` orders. For a part-paid
+order the charge is still the remaining balance, worked out from the first
+payment as today.
+
+#### The buyer always agrees to the amount
+
+The payment page sends the total it is showing (`expected_total`) with each
+payment request. For a part-paid order, that is the remaining balance. The server
+uses it only to compare, never as the amount to charge.
+
+For an order not yet locked, step 6 compares it under the order's row lock. For an
+order already locked, the route compares it with the amount it is about to
+charge: the snapshot total, or the remaining balance. If either differs, the
+route answers 409 with the new amounts. It saves no new snapshot and calls no provider. The page shows the
+new total, and the buyer must press Pay again. The route never recalculates and
+carries on by itself.
+
+For a bank transfer the buyer may already have sent the money. The chosen receipt
+stays selected and is sent when they confirm. Staff handle any difference with
+the existing part-payment review.
+
+A request without `expected_total`, for example from a page that was open during
+the release, is accepted without this comparison.
 
 The lock is needed because several routes call the provider first and save the
 payment row afterwards. Without it, a code, ticket price or fee setting could
@@ -229,8 +254,8 @@ total = ticket subtotal − discount + platform fee
 - Once an order is locked, its snapshot is used everywhere: the charge, pages,
   emails, admin screens and reports. Current ticket prices and fee settings are
   used only for orders that are not locked.
-- Orders completed before this release have no snapshot and keep today's
-  behaviour.
+- Orders that are not covered have no snapshot and keep today's behaviour,
+  including how they are paid.
 - `payments.amount` stays the full amount charged and `payments.platform_fee`
   stays the fee. No column is added to `payments`.
 
@@ -313,6 +338,7 @@ Behaviour:
 | Limit reached | This promo code has been fully used. |
 | Fixed amount too large, or discount rounds to 0 | This promo code can't be used on this order amount. |
 | Ticket price edited after the code was applied | The ticket price has changed. Please apply your promo code again. |
+| Amount changed since the page was shown | The total has changed. Please check the new amount and try again. |
 | Payment already started | Payment has started, so the promo code can't be changed. |
 | Too many tries | Too many tries. Please wait and try again. |
 
@@ -337,8 +363,14 @@ unavailable, applying a code is refused, but buying without one still works.
 - **Dashboard revenue (`get_tenant_revenue`)** adds up verified payments. It is
   already net and does not change.
 - **Meta, TikTok and GA4 purchase value** is payment amount minus fee, so it is
-  already net. The GA4 item prices are not, so they must be reduced by the line
-  discount to agree with the purchase value.
+  already net. The GA4 item prices are not. For an order with a snapshot,
+  `readGa4Order` takes a single-type order's base price from
+  `locked_ticket_subtotal` instead of the current `classes.fee_amount`; carts
+  already save their prices. It then subtracts the line discount. Items must add
+  up to the locked subtotal minus the discount, before currency conversion, even
+  if the ticket price changes before the event is sent or retried. When a line
+  can't be divided evenly by its quantity, it is sent as quantity 1 with the
+  quantity in its name.
 - **`/api/admin/analytics`** and **`sales_payment_wallets`** add up payments.
   They are already net and do not change.
 - **`sales_not_converted`** (the follow-up list) shows ticket prices. Its order
@@ -378,7 +410,14 @@ unavailable, applying a code is refused, but buying without one still works.
 - After the lock, editing the ticket price or fee setting does not change the
   amount on a retry, a reused QR or a replacement Stripe attempt, with and
   without a code
-- An unlocked order with an older awaiting payment keeps that payment's amount
+- An order that is not covered is paid exactly as today, with no snapshot, even
+  with several older payment attempts from different providers
+- A code removed in another tab: the paying tab gets the new total, and nothing
+  is locked or charged until the buyer confirms
+- An order holding a code is still locked and discounted after codes are turned
+  off
+- GA4 items add up to the net ticket value after a later price edit, with and
+  without a code
 
 **By hand on staging:** one discounted order through each active payment method,
 checking the QR amount, payment page, email, admin pages and Sales Analytics.
@@ -387,7 +426,7 @@ checking the QR amount, payment page, email, admin pages and Sales Analytics.
 
 1. Apply the migration to each database **before** its code. The new code reads
    tables that would not exist otherwise, and payment would stop. Promo codes
-   start switched off.
+   and price locking both start switched off, so payments work as they do today.
 2. Follow the usual path: `dev` → `staging` → `main`. The owner applies the
    production migration.
 3. After the new code is live, wait 15 minutes, so that payment requests still
@@ -397,16 +436,19 @@ checking the QR amount, payment page, email, admin pages and Sales Analytics.
 **Why a time:** an old request can call a provider before it saves a payment row,
 and it knows nothing about the lock. The database can't see that request. Orders
 created after `enabled_at` can't have one, because the old code has stopped by
-then. Older orders can still be paid, but can't take a code.
+then. So both codes and price locking cover only those orders. Older orders are
+never locked, so an old request and a new one can't disagree about a saved price.
+`enabled_at` must always be the current time, never a past one.
 
-The `dev` and `staging` sites share one database. Turn promo codes on there only
-after **both** run the new code, and do not take test payments from older preview
+The `dev` and `staging` sites share one database. Turn this on there only after
+**both** run the new code, and do not take test payments from older preview
 deployments afterwards.
 
 ### Turning it off
 
 The normal way back is a switch, not a code rollback: set `enabled_at` to null.
-The code box disappears and no code can be applied. Orders that already hold a
+The code box disappears, no code can be applied and ordinary orders are no longer
+locked. Orders already locked keep their price. Orders that already hold a
 discount keep it, and their pages, emails and reports stay correct. To turn it on
 again, set a new time.
 
@@ -424,6 +466,6 @@ tables always stay.
 3. Buyer code box and API
 4. Sales Analytics and GA4 item prices
 
-PR 1 also fixes the price of ordinary orders once payment starts, so it needs its
-own staging test. Promo codes are turned on only after all four are live;
+Turning promo codes on also starts fixing the price of ordinary orders, so test
+those on staging as well. Promo codes are turned on only after all four are live;
 otherwise sales reports would be overstated.
