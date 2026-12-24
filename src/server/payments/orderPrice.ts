@@ -116,6 +116,26 @@ async function loadHeldCode(supabase: Admin, enrollmentId: string) {
   }
 }
 
+/** Null when it could not be read. */
+async function hasSavedPrice(supabase: Admin, enrollmentId: string, tenantId: string): Promise<boolean | null> {
+  try {
+    const { data, error } = (await supabase
+      .from("enrollments")
+      .select("price_locked_at")
+      .eq("id", enrollmentId)
+      .eq("tenant_id", tenantId)
+      .single()) as unknown as {
+      data: { price_locked_at: string | null } | null;
+      error: { message: string } | null;
+    };
+    if (error) throw new Error(error.message);
+    return Boolean(data?.price_locked_at);
+  } catch (err) {
+    console.error(`[order-price] saved price lookup failed for ${enrollmentId}:`, err instanceof Error ? err.message : err);
+    return null;
+  }
+}
+
 export async function priceForPayment(
   supabase: Admin,
   enrollment: EnrollmentLike & { id: string; status: string },
@@ -146,7 +166,14 @@ export async function priceForPayment(
   const quote = await resolveOrderTotal(supabase, enrollment, { discount: held.discount, tenant: opts.tenant });
 
   const early = opts.refuse?.(remaining ?? quote.total);
-  if (early) return early;
+  if (early) {
+    // Today's quote is too low, but an order with a saved price is charged that
+    // instead. The check below then runs on the amount really charged.
+    if (remaining !== null) return early;
+    const saved = await hasSavedPrice(supabase, enrollment.id, enrollment.tenant_id);
+    if (saved === null) return retryable();
+    if (!saved) return early;
+  }
 
   const { data, error } = (await supabase.rpc("lock_order_price", {
     p_enrollment_id: enrollment.id,
