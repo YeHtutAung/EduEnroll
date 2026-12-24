@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { NextRequest } from "next/server";
+import { lockAnswer } from "../helpers/orderPrice";
 
 // ─── What a partial-payment top-up charges ──────────────────────────────────
 //
@@ -16,6 +17,8 @@ let enrollment: Row;
 let tenant: Row;
 let history: Row[];
 const charged: number[] = [];
+let lockResult: ReturnType<typeof lockAnswer>;
+let expectedTotal: number | undefined;
 
 // Answers by table. The first awaited payments chain is the history query;
 // Stripe's attempt lookup comes after it and must find no live attempt.
@@ -45,7 +48,8 @@ function chainFor(table: string) {
 vi.mock("@/lib/supabase/admin", () => ({
   createAdminClient: () => ({
     from: chainFor,
-    rpc: vi.fn(async (_name: string, args: Row) => {
+    rpc: vi.fn(async (name: string, args: Row) => {
+      if (name === "lock_order_price") return lockResult;
       if (typeof args?.p_amount === "number") charged.push(args.p_amount);
       return { data: null, error: { message: "stop after the claim" } };
     }),
@@ -95,7 +99,7 @@ async function charge(route: string) {
   const { POST } = await ROUTES[route]();
   const res = await POST(new NextRequest("https://t.kuunyi.com/api/public/payments/x", {
     method: "POST",
-    body: JSON.stringify({ enrollmentRef: "R", method: "paynow_online" }),
+    body: JSON.stringify({ enrollmentRef: "R", method: "paynow_online", expected_total: expectedTotal }),
   }));
   return { status: res.status, amount: charged[0] };
 }
@@ -130,6 +134,8 @@ async function statusPayment() {
 
 beforeEach(() => {
   charged.length = 0;
+  lockResult = lockAnswer("not_covered");
+  expectedTotal = undefined;
   historyServed = false;
   process.env.STRIPE_SALES_OPEN = "true";
   delete process.env.STRIPE_SMOKE_REFS;
@@ -208,5 +214,35 @@ describe("the receipt after a top-up settles", () => {
     const { GET } = await import("@/app/api/public/enrollment/[ref]/route");
     const res = await GET(new NextRequest("https://t.kuunyi.com/api/public/enrollment/R"), { params: { ref: "R" } });
     expect(await res.json()).toMatchObject({ total_amount: 103_000, platform_fee: 3_000 });
+  });
+});
+
+// The live ticket price and fee differ from the saved ones in every case below:
+// a route that worked the amount out again would charge something else.
+describe.each(Object.keys(ROUTES))("%s with a saved price", (route) => {
+  it("charges the saved, discounted total", async () => {
+    setOrder(99_000, 9_000, [], "pending_payment");
+    lockResult = lockAnswer("already_locked", 40_000, 4_000, 3_000);
+    expectedTotal = 39_000;
+    expect((await charge(route)).amount).toBe(39_000);
+  });
+
+  it("charges a part-paid order its saved balance", async () => {
+    setOrder(99_000, 9_000, [orderRow(39_000, 3_000, 9_000)]);
+    lockResult = lockAnswer("already_locked", 40_000, 4_000, 3_000);
+    expectedTotal = 30_000;
+    expect((await charge(route)).amount).toBe(30_000);
+  });
+
+  it("starts nothing when the buyer saw another total", async () => {
+    setOrder(40_000, 0, [], "pending_payment");
+    lockResult = lockAnswer("quote_changed", 40_000, 0, 0);
+    expect(await charge(route)).toEqual({ status: 409, amount: undefined });
+  });
+
+  it("starts nothing when the price could not be saved", async () => {
+    setOrder(40_000, 0, [], "pending_payment");
+    lockResult = { data: null, error: { message: "down" } } as never;
+    expect(await charge(route)).toEqual({ status: 503, amount: undefined });
   });
 });

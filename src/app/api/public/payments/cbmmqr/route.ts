@@ -18,12 +18,7 @@ import {
   preCheck,
   provisionalExpiry,
 } from "@/server/payments/cbmmqrOrderWindow";
-import { attachPackSizes, computeOrderTotal } from "@/server/payments/platformFee";
-import {
-  loadPartialPayment,
-  noBalanceRemaining,
-  partialHistoryUnavailable,
-} from "@/server/payments/partialPayment";
+import { priceForPayment, readExpectedTotal } from "@/server/payments/orderPrice";
 
 // Same 10s Vercel cap as the KBZPay route; declared so it is visible.
 export const maxDuration = 10;
@@ -148,7 +143,7 @@ export async function POST(request: NextRequest) {
   if (tenantId instanceof NextResponse) return tenantId;
 
   // ── 1. Parse ───────────────────────────────────────────────
-  let body: { enrollmentRef?: string };
+  let body: { enrollmentRef?: string; expected_total?: unknown };
   try {
     body = await request.json();
   } catch {
@@ -158,6 +153,9 @@ export async function POST(request: NextRequest) {
   if (!enrollmentRef || typeof enrollmentRef !== "string") {
     return fail(400, "enrollmentRef is required.", "Bad Request");
   }
+
+  const expectedTotal = readExpectedTotal(body.expected_total);
+  if (expectedTotal instanceof NextResponse) return expectedTotal;
 
   const supabase = createAdminClient();
 
@@ -221,35 +219,18 @@ export async function POST(request: NextRequest) {
   }
   if (pre === "too_close") return deadlineConflict();
 
-  // ── 5. Total, exactly as the KBZPay route ──────────────────
-  const isCart =
-    !enrollment.class_id && enrollment.enrollment_items && enrollment.enrollment_items.length > 0;
-  const orderItems = isCart
-    ? enrollment.enrollment_items!.map((i) => ({ class_id: i.class_id, fee_amount: i.fee_amount, quantity: i.quantity }))
-    : enrollment.classes
-      ? [{ class_id: enrollment.classes.id, fee_amount: enrollment.classes.fee_amount, quantity: enrollment.quantity ?? 1 }]
-      : null;
-  if (!orderItems) return fail(500, "Class data not found.", "Internal Server Error");
+  // ── 5. Price ───────────────────────────────────────────────
+  // Saved on the order before CB is called. `refuse` runs first, so an amount
+  // below CB's minimum saves nothing and creates no row.
+  const price = await priceForPayment(supabase, enrollment, {
+    expectedTotal,
+    tenant,
+    refuse: (charge) => (charge < CB_MIN_AMOUNT ? belowMinimum() : null),
+  });
+  if (price instanceof NextResponse) return price;
+  const { charge: totalFee, recordedFee } = price;
 
-  const order = computeOrderTotal(await attachPackSizes(supabase, orderItems, tenant), tenant);
-  let totalFee = order.total;
-  let recordedFee = order.platformFee;
-
-  if (enrollment.status === "partial_payment") {
-    const partial = await loadPartialPayment(supabase, enrollment.id);
-    if (!partial) return partialHistoryUnavailable();
-
-    if (partial.remaining !== null) {
-      totalFee = partial.remaining;
-      if (totalFee <= 0) return noBalanceRemaining();
-      recordedFee = 0;
-    }
-  }
-
-  // ── 6. CB's minimum, before any row or call ────────────────
-  if (totalFee < CB_MIN_AMOUNT) return belowMinimum();
-
-  // ── 7. Claim the slot ──────────────────────────────────────
+  // ── 6. Claim the slot ──────────────────────────────────────
   const claimed = await claimSlot();
   if (claimed instanceof NextResponse) return claimed;
 
@@ -287,7 +268,7 @@ export async function POST(request: NextRequest) {
 
   let ref = claimed.ref;
 
-  // ── 8. Unresolved → ask CB, never assume (spec §5.2) ───────
+  // ── 7. Unresolved → ask CB, never assume (spec §5.2) ───────
   if (claimed.outcome === "unresolved") {
     const oldRef = claimed.ref!;
     const resolution = await resolveCbmmqrOrder({
@@ -362,7 +343,7 @@ export async function POST(request: NextRequest) {
     return gatewayError();
   }
 
-  // ── 9. Ask CB for the QR. The row already exists (R2). ─────
+  // ── 8. Ask CB for the QR. The row already exists (R2). ─────
   const created = await createDynamicQr(
     merchant,
     { referenceNo: ref, amount: totalFee, purpose: `Payment ${enrollment.enrollment_ref}` },
@@ -393,7 +374,7 @@ export async function POST(request: NextRequest) {
     return notConfigured();
   }
 
-  // ── 10. Post-check, then store through the locking RPC ─────
+  // ── 9. Post-check, then store through the locking RPC ─────
   const displayable = postCheck(deadline, created.expiresAtMs) === "ok";
   const expiresAtIso = new Date(created.expiresAtMs ?? provisionalExpiry(Date.now())).toISOString();
 

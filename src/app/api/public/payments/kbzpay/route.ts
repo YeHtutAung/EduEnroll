@@ -10,12 +10,7 @@ import {
 } from "@/lib/kbzpay";
 import { resolveKbzpayOrder } from "@/server/payments/resolveKbzpayOrder";
 import { orderWindow } from "@/server/payments/kbzpayOrderWindow";
-import { attachPackSizes, computeOrderTotal } from "@/server/payments/platformFee";
-import {
-  loadPartialPayment,
-  noBalanceRemaining,
-  partialHistoryUnavailable,
-} from "@/server/payments/partialPayment";
+import { priceForPayment, readExpectedTotal } from "@/server/payments/orderPrice";
 
 // The Vercel plan caps a function at 10s and it cannot be raised, so declare
 // it rather than inherit it silently. This route can make FOUR sequential
@@ -114,7 +109,7 @@ export async function POST(request: NextRequest) {
   if (tenantId instanceof NextResponse) return tenantId;
 
   // ── 1. Parse body ──────────────────────────────────────────
-  let body: { enrollmentRef?: string };
+  let body: { enrollmentRef?: string; expected_total?: unknown };
   try {
     body = await request.json();
   } catch {
@@ -125,6 +120,9 @@ export async function POST(request: NextRequest) {
   if (!enrollmentRef || typeof enrollmentRef !== "string") {
     return fail(400, "enrollmentRef is required.", "Bad Request");
   }
+
+  const expectedTotal = readExpectedTotal(body.expected_total);
+  if (expectedTotal instanceof NextResponse) return expectedTotal;
 
   const supabase = createAdminClient();
 
@@ -203,44 +201,12 @@ export async function POST(request: NextRequest) {
   const windowMinutes = win.timeoutMinutes;
   const expiresAtIso = win.expiresAt.toISOString();
 
-  // ── 4. Total fee ───────────────────────────────────────────
-  const isCart =
-    !enrollment.class_id && enrollment.enrollment_items && enrollment.enrollment_items.length > 0;
-
-  const orderItems = isCart
-    ? enrollment.enrollment_items!.map((i) => ({ class_id: i.class_id, fee_amount: i.fee_amount, quantity: i.quantity }))
-    : enrollment.classes
-      ? [{ class_id: enrollment.classes.id, fee_amount: enrollment.classes.fee_amount, quantity: enrollment.quantity ?? 1 }]
-      : null;
-
-  if (!orderItems) return fail(500, "Class data not found.", "Internal Server Error");
-
-  // The online platform fee is added here, never as a second transaction: the
-  // gateway is sent one combined amount and settlement compares against it.
-  // computeOrderTotal is shared with every other payment route so no two can
-  // disagree about the figure — a disagreement means the payer is charged and
-  // then refused with amount_mismatch.
-  // pack_size matters only to the per_ticket fee: a 3-pack is three tickets.
-  const order = computeOrderTotal(
-    await attachPackSizes(supabase, orderItems, tenant ?? {}),
-    tenant ?? {},
-  );
-  let totalFee = order.total;
-  // What THIS ROW records. The partial-payment branch below charges a
-  // remainder rather than the order total, and a remainder is not the row that
-  // quoted the fee — the row that did keeps it, and this one records none.
-  let recordedFee = order.platformFee;
-
-  if (enrollment.status === "partial_payment") {
-    const partial = await loadPartialPayment(supabase, enrollment.id);
-    if (!partial) return partialHistoryUnavailable();
-
-    if (partial.remaining !== null) {
-      totalFee = partial.remaining;
-      if (totalFee <= 0) return noBalanceRemaining();
-      recordedFee = 0;
-    }
-  }
+  // ── 4. Price ───────────────────────────────────────────────
+  // Saved on the order before the provider is called, so a retry, a reused QR
+  // or another method can never ask for a different amount.
+  const price = await priceForPayment(supabase, enrollment, { expectedTotal, tenant: tenant ?? undefined });
+  if (price instanceof NextResponse) return price;
+  const { charge: totalFee, recordedFee } = price;
 
   // ── 5. Claim the order slot ────────────────────────────────
   const claimed = await claimSlot();

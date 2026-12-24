@@ -13,12 +13,8 @@ import {
 } from "@/server/payments/stripeAttempt";
 import { settlePaidPayment } from "@/server/payments/settlePaidPayment";
 import { recordConflict } from "@/server/payments/settlementConflicts";
-import { resolveOrderTotal } from "@/server/payments/platformFee";
-import {
-  loadPartialPayment,
-  noBalanceRemaining,
-  partialHistoryUnavailable,
-} from "@/server/payments/partialPayment";
+import { linesForCharge } from "@/server/payments/orderAmounts";
+import { priceForPayment, readExpectedTotal } from "@/server/payments/orderPrice";
 
 // ─── POST /api/public/payments/stripe ────────────────────────────────────────
 // Hosted Checkout creation (Plan v18 §3). Discriminated results (§3c);
@@ -36,7 +32,7 @@ export async function POST(request: NextRequest) {
   const tenantId = await resolveTenantId();
   if (tenantId instanceof NextResponse) return tenantId;
 
-  let body: { enrollmentRef?: string };
+  let body: { enrollmentRef?: string; expected_total?: unknown };
   try {
     body = await request.json();
   } catch {
@@ -53,6 +49,9 @@ export async function POST(request: NextRequest) {
       { status: 400 },
     );
   }
+  const expectedTotal = readExpectedTotal(body.expected_total);
+  if (expectedTotal instanceof NextResponse) return expectedTotal;
+
   const ref = enrollmentRef.trim();
 
   // ── Launch gate — BEFORE any lookup or Stripe call ──────────────────────
@@ -128,107 +127,44 @@ export async function POST(request: NextRequest) {
     );
   }
 
-  // ── Total + line items, all conversion through the ONE helper ────────────
-  const isCart =
-    !enrollment.class_id &&
-    enrollment.enrollment_items &&
-    enrollment.enrollment_items.length > 0;
+  // ── Price ────────────────────────────────────────────────────────────────
+  // Saved on the order before Stripe is called, so a retry, a replacement
+  // attempt or another method can never ask for a different amount.
+  const price = await priceForPayment(supabase, enrollment, { expectedTotal });
+  if (price instanceof NextResponse) return price;
+  const { charge: totalMajor, recordedFee } = price;
 
-  // Declared out here, alongside totalMajor, because the fee is computed
-  // inside the pricing try-block but recorded on the row far below it.
-  let recordedFee = 0;
-  let totalMajor: number;
+  // ── Line items, all conversion through the ONE helper ────────────────────
+  // Stripe charges what the lines add up to, so they must equal totalMajor.
+  const ticketLines =
+    !enrollment.class_id && enrollment.enrollment_items?.length
+      ? enrollment.enrollment_items.map((item) => ({
+          name: item.classes?.level ?? "Class",
+          amount: item.fee_amount,
+          quantity: item.quantity,
+        }))
+      : enrollment.classes
+        ? [{
+            name: `${enrollment.classes.level}${enrollment.classes.intakes ? ` — ${enrollment.classes.intakes.name}` : ""}`,
+            amount: enrollment.classes.fee_amount,
+            quantity: enrollment.quantity ?? 1,
+          }]
+        : [];
+
   let lineItems: { price_data: { currency: string; unit_amount: number; product_data: { name: string } }; quantity: number }[];
-
-  try {
-    if (isCart) {
-      lineItems = enrollment.enrollment_items!.map((item) => ({
-        price_data: {
-          currency,
-          unit_amount: toMinorUnits(item.fee_amount, currency),
-          product_data: { name: item.classes?.level ?? "Class" },
-        },
-        quantity: item.quantity,
-      }));
-      totalMajor = enrollment.enrollment_items!.reduce(
-        (sum, item) => sum + item.fee_amount * item.quantity,
-        0,
-      );
-    } else if (enrollment.classes) {
-      const qty = enrollment.quantity ?? 1;
-      totalMajor = enrollment.classes.fee_amount * qty;
-      lineItems = [
-        {
-          price_data: {
-            currency,
-            unit_amount: toMinorUnits(enrollment.classes.fee_amount, currency),
-            product_data: {
-              name: `${enrollment.classes.level}${enrollment.classes.intakes ? ` — ${enrollment.classes.intakes.name}` : ""}`,
-            },
-          },
-          quantity: qty,
-        },
-      ];
-    } else {
-      return NextResponse.json(
-        { error: "Internal Server Error", message: "Class data not found." },
-        { status: 500 },
-      );
-    }
-
-    // Online platform fee. Stripe is sent line items as well as a total, so
-    // the fee gets its own line — otherwise the lines do not sum to the amount
-    // charged. platform_fee_amount is in whole major units, the same unit as
-    // totalMajor, so the minor-unit conversion happens here as it does above.
-    const { platformFee } = await resolveOrderTotal(supabase, enrollment);
-    if (platformFee > 0) {
-      totalMajor += platformFee;
-      recordedFee = platformFee;
-      lineItems.push({
-        price_data: {
-          currency,
-          unit_amount: toMinorUnits(platformFee, currency),
-          product_data: { name: "Online platform fee" },
-        },
-        quantity: 1,
-      });
-    }
-
-    // ── Partial payment: single remaining-balance line ──────────────────────
-    if (enrollment.status === "partial_payment") {
-      const partial = await loadPartialPayment(supabase, enrollment.id);
-      if (!partial) return partialHistoryUnavailable();
-
-      if (partial.remaining !== null) {
-        totalMajor = partial.remaining;
-        if (totalMajor <= 0) return noBalanceRemaining();
-        // A remainder is not the order total, so this row records no fee — it
-        // stays on the row that quoted the order.
-        recordedFee = 0;
-        lineItems = [
-          {
-            price_data: {
-              currency,
-              unit_amount: toMinorUnits(totalMajor, currency),
-              product_data: { name: "Remaining Balance" },
-            },
-            quantity: 1,
-          },
-        ];
-      }
-    }
-  } catch (err) {
-    // toMinorUnits throws on fractional/invalid amounts — whole-unit contract.
-    return NextResponse.json(
-      { error: "Bad Request", message: (err as Error).message },
-      { status: 400 },
-    );
-  }
-
   let amountMinor: number;
   try {
+    lineItems = linesForCharge(ticketLines, price, "Remaining Balance").map((line) => ({
+      price_data: {
+        currency,
+        unit_amount: toMinorUnits(line.amount, currency),
+        product_data: { name: line.name },
+      },
+      quantity: line.quantity,
+    }));
     amountMinor = toMinorUnits(totalMajor, currency);
   } catch (err) {
+    // toMinorUnits throws on fractional/invalid amounts — whole-unit contract.
     return NextResponse.json(
       { error: "Bad Request", message: (err as Error).message },
       { status: 400 },

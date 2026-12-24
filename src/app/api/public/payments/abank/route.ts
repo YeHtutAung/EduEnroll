@@ -3,12 +3,7 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { resolveTenantId } from "@/lib/api";
 import { platformOrigin } from "@/lib/origin";
 import abank from "@/lib/abank";
-import { resolveOrderTotal } from "@/server/payments/platformFee";
-import {
-  loadPartialPayment,
-  noBalanceRemaining,
-  partialHistoryUnavailable,
-} from "@/server/payments/partialPayment";
+import { priceForPayment, readExpectedTotal } from "@/server/payments/orderPrice";
 
 // ─── POST /api/public/payments/abank ────────────────────────────────────────
 // Creates an ABank MMQR order and returns a QR string for the user to scan.
@@ -20,7 +15,7 @@ export async function POST(request: NextRequest) {
   if (tenantId instanceof NextResponse) return tenantId;
 
   // ── 1. Parse body ──────────────────────────────────────────
-  let body: { enrollmentRef?: string };
+  let body: { enrollmentRef?: string; expected_total?: unknown };
   try {
     body = await request.json();
   } catch {
@@ -37,6 +32,9 @@ export async function POST(request: NextRequest) {
       { status: 400 },
     );
   }
+
+  const expectedTotal = readExpectedTotal(body.expected_total);
+  if (expectedTotal instanceof NextResponse) return expectedTotal;
 
   const supabase = createAdminClient();
 
@@ -76,51 +74,12 @@ export async function POST(request: NextRequest) {
     );
   }
 
-  // ── 4. Calculate total fee ─────────────────────────────────
-  const isCart =
-    !enrollment.class_id &&
-    enrollment.enrollment_items &&
-    enrollment.enrollment_items.length > 0;
-
-  let totalFee: number;
-
-  if (isCart) {
-    totalFee = enrollment.enrollment_items!.reduce(
-      (sum, item) => sum + item.fee_amount * item.quantity,
-      0,
-    );
-  } else if (enrollment.classes) {
-    const qty = enrollment.quantity ?? 1;
-    totalFee = enrollment.classes.fee_amount * qty;
-  } else {
-    return NextResponse.json(
-      { error: "Internal Server Error", message: "Class data not found." },
-      { status: 500 },
-    );
-  }
-
-  // Online platform fee. Resolved by the shared calculator rather than worked
-  // out here, so no two payment routes can disagree about the amount — a
-  // disagreement surfaces as amount_mismatch at settlement, after the payer
-  // has already been charged.
-  const { platformFee } = await resolveOrderTotal(supabase, enrollment);
-  totalFee += platformFee;
-  // What THIS ROW records. The partial-payment branch below charges a
-  // remainder rather than the order total, and a remainder is not the row that
-  // quoted the fee — the row that did keeps it, and this one records none.
-  let recordedFee = platformFee;
-
-  // ── 5. Adjust for partial payment ──────────────────────────
-  if (enrollment.status === "partial_payment") {
-    const partial = await loadPartialPayment(supabase, enrollment.id);
-    if (!partial) return partialHistoryUnavailable();
-
-    if (partial.remaining !== null) {
-      totalFee = partial.remaining;
-      if (totalFee <= 0) return noBalanceRemaining();
-      recordedFee = 0;
-    }
-  }
+  // ── 4. Price ───────────────────────────────────────────────
+  // Saved on the order before the provider is called, so a retry, a reused QR
+  // or another method can never ask for a different amount.
+  const price = await priceForPayment(supabase, enrollment, { expectedTotal });
+  if (price instanceof NextResponse) return price;
+  const { charge: totalFee, recordedFee } = price;
 
   // ── 6. Build orderId (≤ 20 chars) ─────────────────────────
   // Format: AB-{short-enrollment-id}-{timestamp-suffix}

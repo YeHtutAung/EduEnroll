@@ -4,13 +4,14 @@
 // still leave a payable object behind.
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { NextRequest } from "next/server";
+import { withOrderPrice } from "../helpers/orderPrice";
 
 vi.mock("@/lib/api", () => ({ resolveTenantId: vi.fn(async () => "tenant-1") }));
 
 const mockFrom = vi.fn();
 const mockRpc = vi.fn();
 vi.mock("@/lib/supabase/admin", () => ({
-  createAdminClient: () => ({ from: mockFrom, rpc: mockRpc }),
+  createAdminClient: () => ({ from: mockFrom, rpc: withOrderPrice(mockRpc) }),
 }));
 
 const calls: string[] = []; // cross-mock invocation order
