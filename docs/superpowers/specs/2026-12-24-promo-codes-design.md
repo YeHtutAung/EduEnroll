@@ -1,7 +1,7 @@
 # Promo codes: design
 
 - **Date:** 2026-12-24
-- **Status:** design approved by the owner on 2026-12-24; this written spec revised after Codex review, awaits owner review
+- **Status:** approved by the owner on 2026-12-24, after three Codex reviews
 - **Base:** `dev` at `31a66fd1`
 
 ## 1. Goal
