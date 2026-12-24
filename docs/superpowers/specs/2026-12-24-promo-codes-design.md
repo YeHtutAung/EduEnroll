@@ -1,7 +1,7 @@
 # Promo codes: design
 
 - **Date:** 2026-12-24
-- **Status:** design approved by the owner on 2026-12-24; this written spec awaits review
+- **Status:** design approved by the owner on 2026-12-24; this written spec revised after Codex review, awaits owner review
 - **Base:** `dev` at `31a66fd1`
 
 ## 1. Goal
@@ -39,11 +39,12 @@ of the tenant that created it.
 | R7 | The platform fee is the same with or without a code. The tenant pays for the discount, not KuuNyi. |
 | R8 | One code per order. Applying another code replaces the first. |
 | R9 | A code can be applied, changed or removed only before payment starts (§5). |
-| R10 | Dates, pause and the use limit are checked when the code is applied. An order that already holds a discount keeps it, even if the code then ends or is paused. |
+| R10 | Dates, pause and the use limit are checked when the code is applied. An order that already holds a discount keeps it, even if the code then ends or is paused. One exception: if the ticket price is edited before payment starts, the buyer must apply the code again (§5). |
 | R11 | An order holds one use until it is rejected, which includes automatic expiry. Rejection is already final in the database, so the use can be given back safely. |
 | R12 | Archived internal test orders do not count as uses or sales. |
 | R13 | Once a code has ever been applied, its text, discount, event and start date are locked. Its end date, use limit and pause can still change. A code can be deleted only if it was never applied. |
-| R14 | Only the owner can create, edit, pause or delete codes. Staff can view them. |
+| R14 | Once payment starts, the order's whole price is fixed: tickets, discount and platform fee. Later edits to ticket prices or fee settings do not change it. This applies to every order, with or without a code. |
+| R15 | Only the owner can create, edit, pause or delete codes. Staff can view them. |
 
 ## 3. Approach
 
@@ -75,11 +76,15 @@ One migration adds the following.
 | `starts_at`, `ends_at` | both optional; the end must be after the start |
 | `max_uses` | null means unlimited; otherwise at least 1 |
 | `is_active` | pause switch |
+| `first_applied_at` | set the first time the code is applied; never cleared |
 | `created_by`, `created_at`, `updated_at` | |
 
 Deleting an event deletes its unused codes. It must never turn a one-event code
 into an all-events code, so `ON DELETE SET NULL` is not allowed here. An event
 with orders already cannot be deleted.
+
+`first_applied_at` is what R13 checks. Redemptions can't be used for that: they
+are deleted when a buyer removes or replaces a code, or when an order is deleted.
 
 ### `promo_redemptions`
 
@@ -109,17 +114,33 @@ ticket types, for sales reports. The split is in proportion to each eligible
 line's price. Units left over from rounding go to the largest remainders, then by
 `class_id`. The lines always add up to `discount_amount`.
 
-### `enrollments.price_locked_at`
+### Price snapshot on `enrollments`
 
-Set when payment first starts. Null means the code can still change.
+| Column | Notes |
+|---|---|
+| `price_locked_at` | set when payment first starts; null means the code can still change |
+| `locked_ticket_subtotal` | before the discount |
+| `locked_discount` | 0 without a code |
+| `locked_platform_fee` | |
+
+The four are set together, once, by `lock_order_price`. A trigger refuses any
+later change. The amount to pay is always
+`locked_ticket_subtotal − locked_discount + locked_platform_fee`.
+
+### `promo_settings`
+
+One row for the whole platform, with `enabled_at`. Null, the default, means promo
+codes are off. Only `service_role` can read or write it. See §10 for why it is a
+time and not a yes/no switch.
 
 ### Access
 
-- Row-level security is on for all three tables. The tenant's owner and staff can
+- Row-level security is on for all new tables. The tenant's owner and staff can
   read their own tenant's rows. Buyers and anonymous users have no access.
 - Only the owner can write `promo_codes`, and only for their own tenant.
 - Nobody writes redemptions directly; only the functions in §5 do.
-- A trigger on `promo_codes` enforces R13, so it does not depend on the screen.
+- A trigger on `promo_codes` enforces R13 from `first_applied_at`, so it does not
+  depend on the screen. Owners can't write `first_applied_at`.
 
 ## 5. Applying a code and locking the price
 
@@ -131,13 +152,15 @@ That fixed order prevents deadlocks.
 ### `apply_promo_code(enrollment, tenant, code)`
 
 1. Lock the order. It must belong to the tenant and be `pending_payment`.
-2. Refuse if `price_locked_at` is set **or any payment row exists**. The second
-   check covers orders whose payment started before this release.
+2. Refuse if promo codes are off, or if the order was created before
+   `promo_settings.enabled_at` (§10). Refuse if `price_locked_at` is set or any
+   payment row exists.
 3. Find the code by tenant and text, and lock its row.
 4. Check pause, dates and event.
 5. Count its uses: redemptions on orders that are not rejected or archived,
    leaving out this order. Refuse if the limit is reached.
 6. Work out the discount and its split, then insert or replace the redemption.
+   Set the code's `first_applied_at` if it is empty, in the same transaction.
 
 Because step 3 locks the code row before step 5 counts, two buyers cannot both
 take the last use. The count is read from orders each time, so there is no stored
@@ -147,24 +170,49 @@ If a replacement code is refused, the order keeps its current code.
 
 ### `remove_promo_code(enrollment, tenant)`
 
-Deletes the redemption, under the same order checks.
+Deletes the redemption. The order must be `pending_payment` and not locked, with
+no payment row. This still works when promo codes are off or the code has ended.
 
-### `lock_order_price(enrollment, tenant)`
+### `lock_order_price(enrollment, tenant, subtotal, discount, fee)`
 
-Sets `price_locked_at` if it is empty and returns the saved discount. It accepts
-`pending_payment` and `partial_payment` orders. Every payment route calls it
-**before** working out an amount or calling a provider.
+Every payment route calls this **before** calling a provider or saving a payment.
+The route works out the three figures with the shared calculator (§6) and passes
+them in. The platform fee is therefore still calculated in one place only. The
+function locks the order row, then:
 
-This is needed because several routes call the provider first and save the
-payment row afterwards. Without the lock, a buyer could change the code between
-those two steps, and the QR amount would differ from the order.
+1. **Already locked:** ignore the figures passed in and return the saved
+   snapshot. Retries, reused QRs and replacement Stripe attempts all get the
+   original price.
+2. **Not locked, but a payment row exists** (payment started before this
+   release): save a snapshot from that row and return it. Use the first row with
+   a recorded part payment, otherwise the newest row still awaiting payment. Its
+   fee is `payments.platform_fee`, its subtotal is the amount minus that fee, and
+   its discount is 0. If no such row exists, continue to step 3.
+3. **Not locked:** compare the discount passed in with the saved redemption. If
+   they differ, the code changed while the route was working, so return `retry`
+   and the route recalculates once.
+4. If the subtotal differs from the redemption's `ticket_subtotal`, a ticket
+   price was edited after the code was applied. Return `price_changed`. No
+   payment starts, and the page shows the new price and asks the buyer to apply
+   the code again or remove it.
+5. Otherwise save the snapshot and return it.
+
+The route charges what the function returns, never its own figures. It accepts
+`pending_payment` and `partial_payment` orders. For a part-paid order the charge
+is still the remaining balance, worked out from the first payment as today.
+
+The lock is needed because several routes call the provider first and save the
+payment row afterwards. Without it, a code, ticket price or fee setting could
+change between those two steps or before a retry, and two payable amounts could
+exist for one order.
 
 The lock stays even if the provider call fails, because a timed-out call may
 still have created a payable QR. That buyer can retry payment at the same price
 but can no longer change the code.
 
-If the lock or the discount cannot be read, the route returns a retryable error
-and starts no payment. It must never fall back to the full price.
+If the order, discount or fee settings can't be read, the route returns a
+retryable error, saves no snapshot and starts no payment. Today an unreadable fee
+setting charges no fee; that must not be frozen onto an order.
 
 ## 6. Amounts
 
@@ -178,8 +226,11 @@ total = ticket subtotal − discount + platform fee
 `ticketSubtotal`, `discount`, `platformFee` and `total`.
 
 - The fee is calculated exactly as today, from the undiscounted order (R7).
-- If a price edit made the discount equal to or larger than the subtotal, the
-  route refuses payment instead of charging zero or less.
+- Once an order is locked, its snapshot is used everywhere: the charge, pages,
+  emails, admin screens and reports. Current ticket prices and fee settings are
+  used only for orders that are not locked.
+- Orders completed before this release have no snapshot and keep today's
+  behaviour.
 - `payments.amount` stays the full amount charged and `payments.platform_fee`
   stays the fee. No column is added to `payments`.
 
@@ -192,7 +243,9 @@ is replaced by `total`.
 
 - **MMPay and Stripe Checkout** receive line items that must add up to the
   amount. A discounted order sends one combined line,
-  `Tickets (promo SKY10)`, plus the fee line. Undiscounted orders are unchanged.
+  `Tickets (promo SKY10)`, plus the fee line. Undiscounted orders are
+  unchanged, unless a price edit means the lines no longer add up to the locked
+  amount; then they also use one combined line.
 - **Part payments** need no new rule. The remaining balance already comes from
   the amount saved on the first payment, which includes the discount.
 - **Bank transfer** locks the price when the receipt is uploaded.
@@ -242,7 +295,7 @@ It appears in the order summary, before the payment action, in both flows:
 
 Behaviour:
 
-- The box is shown only if the tenant has a code that is active, in date and
+- The box is shown only if promo codes are on for this order (§10) and the tenant has a code that is active, in date and
   valid for an event in the order. Tenants without codes see no change.
 - Applying a code refreshes the summary from the server. The browser never
   calculates the discount.
@@ -255,9 +308,11 @@ Behaviour:
 | Case | English message |
 |---|---|
 | Unknown, paused, not started, or another event | This promo code isn't valid for this order. |
+| Promo codes off, or an order created before they were turned on | This promo code isn't valid for this order. |
 | Ended | This promo code has ended. |
 | Limit reached | This promo code has been fully used. |
 | Fixed amount too large, or discount rounds to 0 | This promo code can't be used on this order amount. |
+| Ticket price edited after the code was applied | The ticket price has changed. Please apply your promo code again. |
 | Payment already started | Payment has started, so the promo code can't be changed. |
 | Too many tries | Too many tries. Please wait and try again. |
 
@@ -277,7 +332,8 @@ unavailable, applying a code is refused, but buying without one still works.
 - **Sales Analytics (`sales_analytics`)** adds up ticket prices, so it would
   overstate revenue. Revenue, daily sales, ticket mix and rejected value become
   net, using `promo_redemption_lines`. A `discounts` figure is added. The price
-  tier table keeps the original ticket price.
+  tier table keeps the original ticket price. Single-type orders
+  with a snapshot use its subtotal instead of the current ticket price.
 - **Dashboard revenue (`get_tenant_revenue`)** adds up verified payments. It is
   already net and does not change.
 - **Meta, TikTok and GA4 purchase value** is payment amount minus fee, so it is
@@ -300,7 +356,10 @@ unavailable, applying a code is refused, but buying without one still works.
 - Every refusal in §7, and a refused replacement keeps the old code
 - Apply and remove are refused after the lock, and when a payment row exists
 - Apply racing with `lock_order_price`: the locked amount matches the saved one
-- Locked fields after first use; delete only when never applied
+- Fields stay locked, and deletion stays refused, after the only redemption is
+  removed, replaced or deleted with its order
+- Each `lock_order_price` outcome in §5; a snapshot can't be changed once saved
+- An order created before `enabled_at`, or while promo codes are off, is refused
 - Staff, buyers and anonymous users can't write codes; tenants can't read each
   other's codes
 - Line splits add up exactly, including mixed-event carts
@@ -316,29 +375,55 @@ unavailable, applying a code is refused, but buying without one still works.
 - MMPay and Stripe lines add up to the charged amount
 - `displayTotals` for a discounted full payment and a discounted part payment
 - A failed lock starts no payment
+- After the lock, editing the ticket price or fee setting does not change the
+  amount on a retry, a reused QR or a replacement Stripe attempt, with and
+  without a code
+- An unlocked order with an older awaiting payment keeps that payment's amount
 
 **By hand on staging:** one discounted order through each active payment method,
 checking the QR amount, payment page, email, admin pages and Sales Analytics.
 
 ## 10. Release
 
-1. The migration goes to each database **before** its code. The new code reads
-   tables that would not exist otherwise, and payment would stop.
-2. Then the usual path: `dev` → `staging` → `main`. The owner applies the
+1. Apply the migration to each database **before** its code. The new code reads
+   tables that would not exist otherwise, and payment would stop. Promo codes
+   start switched off.
+2. Follow the usual path: `dev` → `staging` → `main`. The owner applies the
    production migration.
-3. Nothing changes for buyers until a tenant creates a code. Create the first
-   production code only after the deployment has finished.
+3. After the new code is live, wait 15 minutes, so that payment requests still
+   running on the old code finish. Then set `promo_settings.enabled_at` to the
+   current time.
 
-**Rollback:** pause all codes first, then let unpaid discounted orders be paid or
-expire. Older code ignores discounts and would charge those buyers full price.
-The new tables can stay.
+**Why a time:** an old request can call a provider before it saves a payment row,
+and it knows nothing about the lock. The database can't see that request. Orders
+created after `enabled_at` can't have one, because the old code has stopped by
+then. Older orders can still be paid, but can't take a code.
+
+The `dev` and `staging` sites share one database. Turn promo codes on there only
+after **both** run the new code, and do not take test payments from older preview
+deployments afterwards.
+
+### Turning it off
+
+The normal way back is a switch, not a code rollback: set `enabled_at` to null.
+The code box disappears and no code can be applied. Orders that already hold a
+discount keep it, and their pages, emails and reports stay correct. To turn it on
+again, set a new time.
+
+**Never go back to code from before PR 1 once any order has a discount.** That
+code would charge unpaid orders the full price. It would also show paid orders,
+resent emails and Sales Analytics at the full price. If a later pull request has
+to be reverted, keep PR 1 and the Sales Analytics changes from PR 4. The new
+tables always stay.
 
 ### Suggested pull requests
 
-1. Migration, functions, shared totals, payment routes and all amount displays
+1. Migration, functions, price snapshot, shared totals, payment routes and all
+   amount displays
 2. Admin page and API
 3. Buyer code box and API
 4. Sales Analytics and GA4 item prices
 
-Codes can't be used until PR 3, so amounts are correct everywhere first. PR 4
-must be released together with PR 3, or sales reports would be overstated.
+PR 1 also fixes the price of ordinary orders once payment starts, so it needs its
+own staging test. Promo codes are turned on only after all four are live;
+otherwise sales reports would be overstated.
