@@ -4,7 +4,7 @@ import { resolveTenantId } from "@/lib/api";
 import { formatCurrency } from "@/lib/utils";
 import { sniffImageMime } from "@/lib/images";
 import type { Enrollment, Class, Payment } from "@/types/database";
-import { resolveOrderTotal } from "@/server/payments/platformFee";
+import { priceForPayment, readExpectedTotal } from "@/server/payments/orderPrice";
 
 // ─── Constants ────────────────────────────────────────────────────────────────
 
@@ -71,6 +71,9 @@ export async function POST(request: NextRequest) {
       { status: 400 },
     );
   }
+
+  const expectedTotal = readExpectedTotal(formData.get("expected_total"));
+  if (expectedTotal instanceof NextResponse) return expectedTotal;
 
   // Filter to actual File objects
   const files = proofImages.filter((f): f is File => f instanceof File && f.size > 0);
@@ -166,28 +169,12 @@ export async function POST(request: NextRequest) {
     .single() as { data: { currency: string } | null; error: unknown };
   const currency = tenantInfo?.currency ?? "MMK";
 
-  // Calculate total fee: from enrollment_items for cart, or from class for single
-  const isCart = !enrollment.class_id && enrollment.enrollment_items && enrollment.enrollment_items.length > 0;
-  let totalFee: number;
-
-  if (isCart) {
-    totalFee = enrollment.enrollment_items!.reduce((sum, item) => sum + item.fee_amount * item.quantity, 0);
-  } else if (enrollment.classes) {
-    totalFee = enrollment.classes.fee_amount * (enrollment.quantity ?? 1);
-  } else {
-    return NextResponse.json(
-      { error: "Internal Server Error", message: "Class data not found." },
-      { status: 500 },
-    );
-
-  }
-
-  // Bank transfer charges no online fee, so this resolves to 0 today. Routed
-  // through the shared calculator anyway so the rule lives in one place and a
-  // future payment_mode change cannot silently skip it. This route has no
-  // partial-payment branch, so the row always carries the whole fee.
-  const { platformFee: recordedFee } = await resolveOrderTotal(supabase, enrollment);
-  totalFee += recordedFee;
+  // The buyer may already have made this transfer, so a missing balance or
+  // history never refuses it ("receipt"). A re-upload adds proof to the row that
+  // exists; a new row always carries the whole order.
+  const price = await priceForPayment(supabase, enrollment, { expectedTotal, mode: "receipt" });
+  if (price instanceof NextResponse) return price;
+  const { total: totalFee, platformFee: recordedFee } = price;
 
   // ── 5. Upload all files to storage ─────────────────────────────
   const uploadedPaths: string[] = [];

@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { NextRequest } from "next/server";
+import { withOrderPrice } from "../helpers/orderPrice";
 
 // ─── Payment creation: never hand out credentials we could not record ───────
 //
@@ -30,7 +31,7 @@ const mockAdminRpc = vi.fn(async (name: string) => {
   return { data: { id: "pay-new" }, error: null };
 });
 vi.mock("@/lib/supabase/admin", () => ({
-  createAdminClient: () => ({ from: mockAdminFrom, rpc: mockAdminRpc }),
+  createAdminClient: () => ({ from: mockAdminFrom, rpc: withOrderPrice(mockAdminRpc) }),
 }));
 
 const mockSessionsCreate = vi.fn();

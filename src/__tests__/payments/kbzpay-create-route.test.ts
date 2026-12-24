@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { NextRequest } from "next/server";
+import { withOrderPrice } from "../helpers/orderPrice";
 
 process.env.KBZPAY_BRAVE_APPID = "kptest0000000000000000000000000000";
 process.env.KBZPAY_BRAVE_MERCH_CODE = "70000000001";
@@ -40,7 +41,7 @@ vi.mock("@/lib/api", () => ({
 const mockFrom = vi.fn();
 const mockRpc = vi.fn();
 vi.mock("@/lib/supabase/admin", () => ({
-  createAdminClient: () => ({ from: mockFrom, rpc: mockRpc }),
+  createAdminClient: () => ({ from: mockFrom, rpc: withOrderPrice(mockRpc) }),
 }));
 
 const mockPrecreate = vi.fn();

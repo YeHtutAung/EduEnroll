@@ -4,12 +4,7 @@ import { resolveTenantId } from "@/lib/api";
 import hitpay from "@/lib/hitpay";
 import { tenantOrigin } from "@/lib/origin";
 import { isAllowedRedirect } from "@/lib/payments/redirect-allowlist";
-import { resolveOrderTotal } from "@/server/payments/platformFee";
-import {
-  loadPartialPayment,
-  noBalanceRemaining,
-  partialHistoryUnavailable,
-} from "@/server/payments/partialPayment";
+import { priceForPayment, readExpectedTotal } from "@/server/payments/orderPrice";
 
 // ─── POST /api/public/payments/hitpay ─────────────────────────────────────────
 // Creates a HitPay payment request for PayNow QR or Card.
@@ -23,7 +18,7 @@ export async function POST(request: NextRequest) {
   if (tenantId instanceof NextResponse) return tenantId;
 
   // ── 1. Parse body ──────────────────────────────────────────────────────────
-  let body: { enrollmentRef?: string; method?: string; redirectUrl?: string };
+  let body: { enrollmentRef?: string; method?: string; redirectUrl?: string; expected_total?: unknown };
   try {
     body = await request.json();
   } catch {
@@ -50,6 +45,9 @@ export async function POST(request: NextRequest) {
       { status: 400 },
     );
   }
+
+  const expectedTotal = readExpectedTotal(body.expected_total);
+  if (expectedTotal instanceof NextResponse) return expectedTotal;
 
   const hitpayMethod = method as HitPayMethod;
   const supabase = createAdminClient();
@@ -96,50 +94,12 @@ export async function POST(request: NextRequest) {
     );
   }
 
-  // ── 4. Calculate total fee ─────────────────────────────────────────────────
-  const isCart =
-    !enrollment.class_id &&
-    enrollment.enrollment_items &&
-    enrollment.enrollment_items.length > 0;
-
-  let totalFee: number;
-
-  if (isCart) {
-    totalFee = enrollment.enrollment_items!.reduce(
-      (s, i) => s + i.fee_amount * i.quantity,
-      0,
-    );
-  } else if (enrollment.classes) {
-    totalFee = enrollment.classes.fee_amount * (enrollment.quantity ?? 1);
-  } else {
-    return NextResponse.json(
-      { error: "Internal Server Error", message: "Class data not found." },
-      { status: 500 },
-    );
-  }
-
-  // Online platform fee. Resolved by the shared calculator rather than worked
-  // out here, so no two payment routes can disagree about the amount — a
-  // disagreement surfaces as amount_mismatch at settlement, after the payer
-  // has already been charged.
-  const { platformFee } = await resolveOrderTotal(supabase, enrollment);
-  totalFee += platformFee;
-  // What THIS ROW records. The partial-payment branch below charges a
-  // remainder rather than the order total, and a remainder is not the row that
-  // quoted the fee — the row that did keeps it, and this one records none.
-  let recordedFee = platformFee;
-
-  // ── 5. Adjust for partial payment ──────────────────────────────────────────
-  if (enrollment.status === "partial_payment") {
-    const partial = await loadPartialPayment(supabase, enrollment.id);
-    if (!partial) return partialHistoryUnavailable();
-
-    if (partial.remaining !== null) {
-      totalFee = partial.remaining;
-      if (totalFee <= 0) return noBalanceRemaining();
-      recordedFee = 0;
-    }
-  }
+  // ── 4. Price ───────────────────────────────────────────────
+  // Saved on the order before the provider is called, so a retry, a reused QR
+  // or another method can never ask for a different amount.
+  const price = await priceForPayment(supabase, enrollment, { expectedTotal });
+  if (price instanceof NextResponse) return price;
+  const { charge: totalFee, recordedFee } = price;
 
   // ── 6. Duplicate guard (PayNow only) ──────────────────────────────────────
   // Only guard PayNow — card payments redirect away so they can't be double-tapped.
