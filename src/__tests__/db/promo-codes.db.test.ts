@@ -424,4 +424,47 @@ describe("access", () => {
       await expect(as(owner, (c) => c.query(`SELECT * FROM ${call}`, [order, w.tenant]))).rejects.toThrow(/permission denied for function/);
     }
   });
+
+  // ── promo_code_results (20261226120000) ──────────────────────────────────
+
+  it("adds up each code's results, counting uses as the limit does", async () => {
+    const w = await makeWorld();
+    const code = await makeCode(w, "SKY10", { max_uses: 4 });
+    const other = await makeCode(w, "NONE");
+    const orders = [];
+    for (let i = 0; i < 4; i++) {
+      orders.push(await makeOrder(w));
+      expect((await apply(orders[i], w.tenant, "SKY10")).outcome).toBe("applied");
+    }
+    await sql(`UPDATE enrollments SET status = 'confirmed' WHERE id = ANY($1)`, [[orders[0], orders[1]]]);
+    // Archiving a paid order needs its verified payment.
+    await sql(`INSERT INTO payments (enrollment_id, tenant_id, amount, status) VALUES ($1,$2,45000,'verified')`, [orders[1], w.tenant]);
+    await sql(`SELECT archive_internal_test_enrollment($1, 'promo test')`, [orders[1]]);
+    expect(await sql(`SELECT 1 FROM enrollments WHERE id = $1 AND internal_test_at IS NOT NULL`, [orders[1]])).toHaveLength(1);
+    await sql(`UPDATE enrollments SET status = 'rejected' WHERE id = $1`, [orders[2]]);
+
+    const owner = await makeUser(w.tenant, "owner");
+    const read = async () => (await as(owner, (c) => c.query(`SELECT promo_code_results($1) AS r`, [w.tenant]))).rows[0].r;
+    // One paid, one waiting. The archived and the rejected order do not count.
+    expect(await read()).toEqual({ [code]: { uses: 2, paid_orders: 1, net_sales: 45_000, discount_given: 5_000 } });
+    expect(await read()).not.toHaveProperty(other);
+
+    // The page's count and the limit agree: two uses are left, not one or three.
+    expect((await apply(await makeOrder(w), w.tenant, "SKY10")).outcome).toBe("applied");
+    expect((await apply(await makeOrder(w), w.tenant, "SKY10")).outcome).toBe("applied");
+    expect((await apply(await makeOrder(w), w.tenant, "SKY10")).outcome).toBe("used_up");
+    expect((await read())[code].uses).toBe(4);
+  });
+
+  it("shows staff their own tenant's results only, and nothing to the public", async () => {
+    const [a, b] = [await makeWorld(), await makeWorld()];
+    await makeCode(b, "THEIRS");
+    await apply(await makeOrder(b), b.tenant, "THEIRS");
+    const staff = await makeUser(a.tenant, "staff");
+    const read = `SELECT promo_code_results($1) AS r`;
+    expect((await as(staff, (c) => c.query(read, [b.tenant]))).rows[0].r).toEqual({});
+    const [{ anon }] = await sql<{ anon: boolean }>(
+      `SELECT has_function_privilege('anon', 'public.promo_code_results(uuid)', 'EXECUTE') AS anon`);
+    expect(anon).toBe(false);
+  });
 });
