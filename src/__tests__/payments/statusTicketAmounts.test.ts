@@ -62,7 +62,7 @@ describe("public status ticket amounts", () => {
     ]);
   });
 
-  it("keeps the payment page ticket subtotal delegated to the shared calculation", () => {
+  it("keeps the payment page on the line total the endpoint sends", () => {
     const page = readFileSync(
       path.resolve(process.cwd(), "src/app/(public)/enroll/payment/[ref]/page.tsx"),
       "utf8",
@@ -70,7 +70,7 @@ describe("public status ticket amounts", () => {
 
     expect(
       page,
-      "Payment page ticket subtotal must call ticketSubtotal without multiplying by quantity.",
-    ).toMatch(/const totalFee = ticketSubtotal\(\{[\s\S]*?quantity: qty,[\s\S]*?\}\);/);
+      "The status endpoint sends the line total, so the payment page must use it as it is.",
+    ).toContain("const totalFee = enrollment.fee_amount ?? 0;");
   });
 });

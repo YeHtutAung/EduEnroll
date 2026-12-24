@@ -27,7 +27,10 @@ interface PendingItem {
   proof_signed_url: string | null;
   proof_signed_urls: string[];
   items: CartItem[] | null;
+  /** Tickets after any promo discount. */
   total_fee: number;
+  discount_amount: number;
+  promo_code: string | null;
 }
 
 interface FormFieldDef {
@@ -565,7 +568,7 @@ function ReviewModal({
   const tl = useTenantLabels();
   const [fullscreenImgIndex, setFullscreenImgIndex] = useState<number | null>(null);
   const [formFields, setFormFields] = useState<FormFieldDef[]>([]);
-  const { enrollment, payment, class_level, intake_name, proof_signed_urls, items, total_fee } = item;
+  const { enrollment, payment, class_level, intake_name, proof_signed_urls, items, total_fee, discount_amount, promo_code } = item;
   const isCart = items != null && items.length > 0;
   const submitted = payment?.created_at ?? enrollment.enrolled_at;
   const imageUrls = proof_signed_urls?.length ? proof_signed_urls : item.proof_signed_url ? [item.proof_signed_url] : [];
@@ -710,6 +713,12 @@ function ReviewModal({
                         <span className="text-white font-medium">{formatCurrencySimple(ci.subtotal, tl.currency)}</span>
                       </div>
                     ))}
+                    {discount_amount > 0 && (
+                      <div className="flex justify-between text-sm text-white/70">
+                        <span>Promo discount ({promo_code ?? "—"})</span>
+                        <span>-{formatCurrencySimple(discount_amount, tl.currency)}</span>
+                      </div>
+                    )}
                     <div className="border-t border-white/10 pt-1.5 flex justify-between text-sm font-semibold">
                       <span className="text-white/50">
                         Total ({items.reduce((s, i) => s + i.quantity, 0)} tickets)
@@ -726,6 +735,11 @@ function ReviewModal({
                   >
                     {class_level}
                   </span>
+                </InfoRow>
+              )}
+              {!isCart && discount_amount > 0 && (
+                <InfoRow label="Promo Discount">
+                  {promo_code ?? "—"} (-{formatCurrencySimple(discount_amount, tl.currency)})
                 </InfoRow>
               )}
               <InfoRow label="Intake">{intake_name || "—"}</InfoRow>

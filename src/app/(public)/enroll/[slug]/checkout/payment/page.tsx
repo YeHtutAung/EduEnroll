@@ -9,6 +9,8 @@ import TrustedOfficialShell from "@/components/enrollment/TrustedOfficialShell";
 import QRPaymentModal from "@/components/payments/QRPaymentModal";
 import { normaliseMmqrProvider, type MmqrProvider } from "@/lib/mmqrProvider";
 import PayNowQrSaveButton from "@/components/payments/PayNowQrSaveButton";
+import { changedAmounts } from "@/lib/payments/amountChanged";
+import DiscountRow from "@/components/payments/DiscountRow";
 
 const stripePromise = loadStripe(process.env.NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY!);
 
@@ -283,8 +285,8 @@ function PayNowTab({
 // ─── Bank Transfer Section ────────────────────────────────────────────────────
 
 function BankTransferSection({
-  enrollmentRef, bankAccounts, totalAmount, slug,
-}: { enrollmentRef: string; bankAccounts: BankAccount[]; totalAmount: number; slug: string }) {
+  enrollmentRef, bankAccounts, totalAmount, slug, onAmountChanged,
+}: { enrollmentRef: string; bankAccounts: BankAccount[]; totalAmount: number; slug: string; onAmountChanged: (amountDue: number) => void }) {
   const router = useRouter();
   const [files, setFiles] = useState<File[]>([]);
   const [uploading, setUploading] = useState(false);
@@ -296,11 +298,14 @@ function BankTransferSection({
     setError(null);
     const fd = new FormData();
     fd.append("enrollment_ref", enrollmentRef);
+    fd.append("expected_total", String(totalAmount));
     files.forEach((f) => fd.append("proof_image", f));
     try {
       const res = await fetch("/api/public/payments/upload", { method: "POST", body: fd });
       if (!res.ok) {
         const d = await res.json();
+        const changed = changedAmounts(d);
+        if (changed) onAmountChanged(changed.amount_due);
         setError(d.message ?? "Upload failed. Please try again.");
         setUploading(false);
         return;
@@ -430,8 +435,8 @@ function HitPayMethodRow({
 // ─── HitPay Section ───────────────────────────────────────────────────────────
 
 function HitPaySection({
-  enrollmentRef, totalAmount, slug,
-}: { enrollmentRef: string; totalAmount: number; slug: string }) {
+  enrollmentRef, totalAmount, slug, onAmountChanged,
+}: { enrollmentRef: string; totalAmount: number; slug: string; onAmountChanged: (amountDue: number) => void }) {
   const router = useRouter();
   const [expanded, setExpanded] = useState<"paynow" | "card" | null>("paynow");
   const [qrDataUrl, setQrDataUrl] = useState<string | null>(null);
@@ -469,10 +474,12 @@ function HitPaySection({
       const res = await fetch("/api/public/payments/hitpay", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ enrollmentRef, method: "paynow_online" }),
+        body: JSON.stringify({ enrollmentRef, method: "paynow_online", expected_total: totalAmount }),
       });
       const data = await res.json();
       if (!res.ok) {
+        const changed = changedAmounts(data);
+        if (changed) onAmountChanged(changed.amount_due);
         setError(data.message ?? "Failed to generate QR. Please try again.");
         setLoading(false);
         return;
@@ -495,10 +502,12 @@ function HitPaySection({
       const res = await fetch("/api/public/payments/hitpay", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ enrollmentRef, method: "card", redirectUrl }),
+        body: JSON.stringify({ enrollmentRef, method: "card", redirectUrl, expected_total: totalAmount }),
       });
       const data = await res.json();
       if (!res.ok) {
+        const changed = changedAmounts(data);
+        if (changed) onAmountChanged(changed.amount_due);
         setError(data.message ?? "Failed to initiate card payment. Please try again.");
         setLoading(false);
         return;
@@ -642,6 +651,7 @@ function PaymentContent() {
   const [tab, setTab] = useState<"card" | "paynow">("card");
   const [clientSecret, setClientSecret] = useState<string | null>(null);
   const [totalAmount, setTotalAmount] = useState(0);
+  const [discount, setDiscount] = useState<{ amount: number; code: string | null }>({ amount: 0, code: null });
   const [orgName, setOrgName] = useState("");
   const [logoUrl, setLogoUrl] = useState<string | null>(null);
   const [brandColor, setBrandColor] = useState<string | null>(null);
@@ -690,6 +700,7 @@ function PaymentContent() {
       .then((r) => r.json())
       .then((d) => {
         setTotalAmount(d.total_amount ?? 0);
+        setDiscount({ amount: d.discount_amount ?? 0, code: d.promo_code ?? null });
         setOrgName(d.event_name ?? "");
         setLogoUrl(d.logo_url ?? null);
         setBrandColor(d.brand_color ?? null);
@@ -743,6 +754,11 @@ function PaymentContent() {
         <span className="text-[11.5px]" style={{ color: "#8b8f9a" }}>Total due</span>
         <span className="text-[19px] font-extrabold" style={{ color: "#0f1f42" }}>{totalAmount.toLocaleString()}</span>
       </div>
+      <DiscountRow
+        amount={discount.amount}
+        code={discount.code}
+        className="-mt-3 mb-5 flex justify-between px-4 text-[11.5px] text-gray-500"
+      />
 
       {paymentMode === "stripe" && clientSecret ? (
         <>
@@ -787,9 +803,10 @@ function PaymentContent() {
           bankAccounts={bankAccounts}
           totalAmount={totalAmount}
           slug={params.slug}
+          onAmountChanged={setTotalAmount}
         />
       ) : paymentMode === "hitpay" ? (
-        <HitPaySection enrollmentRef={ref} totalAmount={totalAmount} slug={params.slug} />
+        <HitPaySection enrollmentRef={ref} totalAmount={totalAmount} slug={params.slug} onAmountChanged={setTotalAmount} />
       ) : isQRMode ? (
         <>
           <button
@@ -806,6 +823,7 @@ function PaymentContent() {
             <QRPaymentModal
               enrollmentRef={ref}
               amount={totalAmount}
+              onAmountChanged={setTotalAmount}
               studentName={studentName}
               receiverName={orgName}
               provider={qrProvider as MmqrProvider | "paypay"}
