@@ -134,6 +134,28 @@ describe("priceForPayment", () => {
     expect((await body(await priceForPayment(client, ORDER, { refuse }))).status).toBe(422);
     expect(rpc).not.toHaveBeenCalled();
   });
+
+  describe("a minimum, when the order's price is already saved", () => {
+    const refuse = (n: number) => (n < 20_000 ? NextResponse.json({}, { status: 422 }) : null);
+    // Today's quote is 19,000, below the minimum.
+    beforeEach(() => { tables.enrollments = { data: { price_locked_at: "2027-01-01T00:00:00Z" }, error: null }; });
+
+    it("is compared with the saved price, not today's", async () => {
+      lock = lockRow("already_locked", 24_000, 2_000, 1_000);
+      expect(await priceForPayment(client, ORDER, { refuse, expectedTotal: 23_000 })).toMatchObject({ charge: 23_000 });
+    });
+
+    it("still refuses a saved price below it", async () => {
+      lock = lockRow("already_locked", 16_000, 1_600, 500);
+      expect((await body(await priceForPayment(client, ORDER, { refuse }))).status).toBe(422);
+    });
+
+    it("asks the buyer to retry when the order can't be read", async () => {
+      tables.enrollments = { data: null, error: { message: "down" } };
+      expect((await body(await priceForPayment(client, ORDER, { refuse }))).status).toBe(503);
+      expect(rpc).not.toHaveBeenCalled();
+    });
+  });
 });
 
 describe("readExpectedTotal", () => {
