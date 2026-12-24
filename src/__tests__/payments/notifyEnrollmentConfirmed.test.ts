@@ -41,10 +41,10 @@ type Payment = {
 
 type HistoryRow = { amount: number; platform_fee: number; received_amount: number | null };
 
-function setup(payments: Payment[], history: HistoryRow[] = []) {
+function setup(payments: Payment[], history: HistoryRow[] = [], price: Record<string, unknown> = {}) {
   mockFrom.mockImplementation((table: string) => {
     if (table === "enrollments") {
-      return { select: vi.fn().mockReturnThis(), eq: vi.fn().mockReturnThis(), single: vi.fn().mockResolvedValue({ data: enrollment, error: null }) };
+      return { select: vi.fn().mockReturnThis(), eq: vi.fn().mockReturnThis(), single: vi.fn().mockResolvedValue({ data: enrollment, error: null }), maybeSingle: vi.fn().mockResolvedValue({ data: price, error: null }) };
     }
     if (table === "classes") {
       return { select: vi.fn().mockReturnThis(), eq: vi.fn().mockReturnThis(), single: vi.fn().mockResolvedValue({ data: { level: "General Access - GA", fee_amount: 1_000 }, error: null }) };
@@ -105,6 +105,30 @@ describe("notifyEnrollmentConfirmed email totals", () => {
       }),
     );
     expect(mockSendEmail).toHaveBeenCalledOnce();
+  });
+
+  it("shows the promo discount between the tickets and the fee", async () => {
+    setup(
+      [{ amount: 3_800, platform_fee: 2_000, paid_at: "2026-09-04T10:00:00Z", created_at: "2026-09-04T09:00:00Z" }],
+      [],
+      {
+        price_locked_at: "2026-09-04T09:00:00Z", locked_ticket_subtotal: 2_000, locked_discount: 200, locked_platform_fee: 2_000,
+        promo_redemptions: [{ code: "SKY10", discount_amount: 200 }],
+      },
+    );
+
+    await notifyEnrollmentConfirmed("enrollment-1");
+
+    expect(mockEnrollmentApprovedEmail).toHaveBeenCalledWith(
+      expect.objectContaining({
+        feeFormatted: "1,800 MMK",
+        ticketSubtotalFormatted: "2,000 MMK",
+        discountFormatted: "-200 MMK",
+        promoCode: "SKY10",
+        platformFeeFormatted: "2,000 MMK",
+        totalPaidFormatted: "3,800 MMK",
+      }),
+    );
   });
 
   it("still sends the existing subtotal-only email when no settled payment row exists", async () => {

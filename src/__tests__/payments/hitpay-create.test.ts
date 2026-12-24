@@ -1,12 +1,13 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { NextRequest } from "next/server";
+import { withOrderPrice } from "../helpers/orderPrice";
 
 // ── Mocks ─────────────────────────────────────────────────────────────────
 
 const mockAdminFrom = vi.fn();
 
 vi.mock("@/lib/supabase/admin", () => ({
-  createAdminClient: () => ({ from: mockAdminFrom }),
+  createAdminClient: () => ({ from: mockAdminFrom, rpc: withOrderPrice() }),
 }));
 
 vi.mock("@/lib/api", () => ({

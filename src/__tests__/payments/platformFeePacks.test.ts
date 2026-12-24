@@ -39,7 +39,7 @@ describe("admissionCount", () => {
 describe("computeOrderTotal with packs", () => {
   it("charges the per_ticket fee per admission, not per pack", () => {
     const order = computeOrderTotal([{ fee_amount: 125000, quantity: 1, pack_size: 3 }], perTicket);
-    expect(order).toEqual({ ticketSubtotal: 125000, platformFee: 3000, ticketCount: 3, total: 128000 });
+    expect(order).toEqual({ ticketSubtotal: 125000, discount: 0, platformFee: 3000, ticketCount: 3, total: 128000 });
   });
 
   it("leaves per_transaction unaffected", () => {

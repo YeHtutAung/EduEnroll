@@ -28,7 +28,11 @@ interface StudentRow {
   enrolled_at: string;
   class_level: JlptLevel;
   intake_name: string;
+  /** Tickets after any promo discount. */
   fee_amount: number;
+  ticket_subtotal: number;
+  discount_amount: number;
+  promo_code: string | null;
   quantity: number;
   items?: { class_level: string; quantity: number; fee_amount: number; subtotal: number }[] | null;
   telegram_linked: boolean;
@@ -71,6 +75,8 @@ interface StudentDetail {
   class_level: string | null;
   intake_name: string | null;
   fee_amount: number | null;
+  discount_amount: number;
+  promo_code: string | null;
   items?: { class_level: string; quantity: number; fee_amount: number; subtotal: number }[] | null;
   runners?: RunnerRow[];
   payment: {
@@ -474,6 +480,12 @@ function StudentDetailModal({
                         : "—"
                     }
                   />
+                  {detail.discount_amount > 0 && (
+                    <DetailRow
+                      label="Promo code"
+                      value={`${detail.promo_code ?? "—"} (-${formatCurrencySimple(detail.discount_amount, tl.currency)})`}
+                    />
+                  )}
 
                   {/* Physical ticket hand-over (events only) */}
                   {!isLanguageSchool && (
@@ -1415,6 +1427,12 @@ export default function StudentsPage() {
         ? exportFields.map((f) => f.field_label)
         : ["Name", "Phone", "Email"];
 
+      // Only when an order used a code, so other exports keep their columns.
+      const hasDiscounts = rows.some((s) => s.discount_amount > 0);
+      const discountCells = (s: StudentRow): (string | number | null)[] =>
+        hasDiscounts ? [s.promo_code ?? "", s.discount_amount, s.fee_amount] : [];
+      const emptyDiscountCells = hasDiscounts ? [null, null, null] : [];
+
       const headers = [
         "No",
         ...formHeadersExport,
@@ -1422,6 +1440,8 @@ export default function StudentsPage() {
         tl.class,
         "Qty",
         `${tl.fee} (${tl.currency})`,
+        // Ticket prices above are before the discount; these are per order.
+        ...(hasDiscounts ? ["Promo code", `Discount (${tl.currency})`, `After discount (${tl.currency})`] : []),
         tl.intake,
         "Status",
         // Physical ticket hand-over (events only): when, and by whom.
@@ -1457,6 +1477,7 @@ export default function StudentsPage() {
                 ci.class_level,
                 ci.quantity,
                 ci.subtotal,
+                ...discountCells(s),
                 s.intake_name,
                 s.status,
                 ...collectedCells(s),
@@ -1469,6 +1490,7 @@ export default function StudentsPage() {
                 ci.class_level,
                 ci.quantity,
                 ci.subtotal,
+                ...emptyDiscountCells,
                 null, null, ...emptyCollectedCells, null, null,
               ]);
             }
@@ -1480,7 +1502,8 @@ export default function StudentsPage() {
             s.enrollment_ref,
             s.class_level,
             s.quantity,
-            s.fee_amount,
+            s.ticket_subtotal,
+            ...discountCells(s),
             s.intake_name,
             s.status,
             ...collectedCells(s),
@@ -1952,6 +1975,11 @@ export default function StudentsPage() {
                               </div>
                             ) : (
                               <span className="text-gray-700">{formatCurrencySimple(student.fee_amount, tl.currency)}</span>
+                            )}
+                            {student.discount_amount > 0 && (
+                              <div className="text-[10px] text-emerald-700">
+                                {student.promo_code} -{formatCurrencySimple(student.discount_amount, tl.currency)}
+                              </div>
                             )}
                           </td>
 

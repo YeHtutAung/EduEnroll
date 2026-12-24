@@ -43,7 +43,7 @@ describe("payment route inventory", () => {
   // Guards the matcher: if it stopped finding routes, everything below would
   // pass vacuously.
   it("finds the routes that price an order", () => {
-    expect(pricingRoutes.length).toBeGreaterThanOrEqual(8);
+    expect(pricingRoutes.length).toBeGreaterThanOrEqual(9);
   });
 });
 
@@ -59,11 +59,27 @@ describe.each(pricingRoutes.map((f) => [rel(f), f] as const))("%s", (_label, fil
       return;
     }
 
-    expect(
-      src.includes("resolveOrderTotal") || src.includes("computeOrderTotal"),
-      `${rel(file)} prices an order without the shared calculator, so it can ` +
-        `disagree with what settlement expects`,
-    ).toBe(true);
+    expect(src, `${rel(file)} does not use priceForPayment, so it can disagree with settlement`)
+      .toContain("await priceForPayment(supabase, enrollment, {");
+    expect(src, `${rel(file)} multiplies fee_amount itself, which ignores the discount and the saved price`)
+      .not.toMatch(/fee_amount\s*\*|\*\s*[\w.!]*fee_amount/);
+  });
+
+  // The saved price is what makes a retry or another method ask for the same
+  // amount. A provider call or a payment row before it would not be covered.
+  it("saves the price before it starts a payment", () => {
+    if (file.includes("status")) return;
+    const locked = src.indexOf("await priceForPayment(");
+    const started = src.search(
+      /await claimSlot\(|\.insert\(|selectAttemptContext\(enrollment|\.(createOrder|createQR|createPaymentRequest)\(|mmpay\.pay/,
+    );
+    expect(started, `${rel(file)}: no payment start found; extend this pattern`).toBeGreaterThan(-1);
+    expect(locked).toBeLessThan(started);
+  });
+
+  it("passes on the total the buyer was shown", () => {
+    if (file.includes("status")) return;
+    expect(src).toMatch(/readExpectedTotal\((body\.expected_total|formData\.get\("expected_total"\))\)/);
   });
 
   // A route that records the amount but not its split does not fail loudly. It

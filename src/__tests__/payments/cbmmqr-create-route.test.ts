@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { NextRequest } from "next/server";
+import { withOrderPrice } from "../helpers/orderPrice";
 
 // ─── POST /api/public/payments/cbmmqr ───────────────────────────────────────
 // Spec §5.1, §5.2, §8. Ordering and translation:
@@ -31,7 +32,7 @@ vi.mock("@/lib/api", () => ({ resolveTenantId: async () => "ten-1" }));
 
 const mockFrom = vi.fn();
 const mockRpc = vi.fn();
-vi.mock("@/lib/supabase/admin", () => ({ createAdminClient: () => ({ from: mockFrom, rpc: mockRpc }) }));
+vi.mock("@/lib/supabase/admin", () => ({ createAdminClient: () => ({ from: mockFrom, rpc: withOrderPrice(mockRpc) }) }));
 
 const mockCreate = vi.fn();
 vi.mock("@/lib/cbmmqr", async (importOriginal) => {

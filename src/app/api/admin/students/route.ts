@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { runnerRows, type RunnerRow } from "@/lib/enrollment/attendees";
 import { requireAuth, badRequest } from "@/lib/api";
 import type { EnrollmentStatus, JlptLevel } from "@/types/database";
+import { ORDER_PRICE_COLUMNS, orderAmounts, type OrderPriceRow } from "@/server/payments/orderAmounts";
 
 const VALID_STATUSES: EnrollmentStatus[] = [
   "pending_payment",
@@ -26,7 +27,11 @@ export interface StudentRow {
   enrolled_at:     string;
   class_level:     JlptLevel;
   intake_name:     string;
+  /** Tickets after any promo discount. */
   fee_amount:         number;
+  ticket_subtotal:    number;
+  discount_amount:    number;
+  promo_code:         string | null;
   quantity:        number;
   items?:          { class_level: string; quantity: number; fee_amount: number; subtotal: number }[] | null;
   telegram_linked: boolean;
@@ -125,7 +130,8 @@ export async function GET(request: NextRequest) {
         intake_id,
         intakes ( name )
       ),
-      enrollment_items ( class_id, quantity, fee_amount, classes ( level, intake_id, intakes ( name ) ) )
+      enrollment_items ( class_id, quantity, fee_amount, classes ( level, intake_id, intakes ( name ) ) ),
+      ${ORDER_PRICE_COLUMNS}
     `;
   // The function returns enrollments rows, so the same embeds, filters,
   // ordering, range and count apply to either source.
@@ -201,7 +207,7 @@ export async function GET(request: NextRequest) {
   query = query.order("enrolled_at", { ascending: false }).range(from, to);
 
   const { data, error, count } = await (query as unknown as Promise<{
-    data: {
+    data: ({
       id:              string;
       enrollment_ref:  string;
       student_name_en: string;
@@ -229,7 +235,7 @@ export async function GET(request: NextRequest) {
         fee_amount: number;
         classes: { level: string; intake_id: string; intakes: { name: string } | null } | null;
       }[];
-    }[]
+    } & OrderPriceRow)[]
     | null;
     error:   unknown;
     count:   number | null;
@@ -280,6 +286,11 @@ export async function GET(request: NextRequest) {
         }))
       : null;
 
+    const amounts = orderAmounts(row, {
+      ticketSubtotal: cartFee ?? (row.classes?.fee_amount ?? 0) * (row.quantity ?? 1),
+      feeIfUnpaid: 0,
+    });
+
     return {
       enrollment_id:   row.id,
       enrollment_ref:  row.enrollment_ref,
@@ -291,7 +302,10 @@ export async function GET(request: NextRequest) {
       enrolled_at:     row.enrolled_at,
       class_level:     (cartLevels ?? row.classes?.level ?? "") as JlptLevel,
       intake_name:     cartIntake ?? row.classes?.intakes?.name ?? "",
-      fee_amount:         cartFee ?? (row.classes?.fee_amount ?? 0) * (row.quantity ?? 1),
+      fee_amount:         amounts.netTickets,
+      ticket_subtotal:    amounts.ticketSubtotal,
+      discount_amount:    amounts.discount,
+      promo_code:         amounts.promoCode,
       quantity:        isCart
         ? cartItems!.reduce((sum, ci) => sum + ci.quantity, 0)
         : (row.quantity ?? 1),

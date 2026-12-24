@@ -53,7 +53,7 @@ describe("gateway routes", () => {
     "%s reads the whole payment history",
     (route) => {
       const source = readFileSync(join(process.cwd(), `src/app/api/public/payments/${route}/route.ts`), "utf8");
-      expect(source).toContain("loadPartialPayment(supabase, enrollment.id)");
+      expect(source).toMatch(/await priceForPayment\(supabase, enrollment, \{/);
       expect(source).not.toContain('.select("received_amount")');
     },
   );

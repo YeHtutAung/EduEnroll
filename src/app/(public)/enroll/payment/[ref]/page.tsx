@@ -24,8 +24,8 @@ import type { QrMap, TicketData, TicketRenderContext } from "@/lib/tickets/rende
 import type { SponsorPlacements } from "@/types/database";
 import { normaliseMmqrProvider, type MmqrProvider } from "@/lib/mmqrProvider";
 import { jsPDF } from "jspdf";
-import { computePlatformFee, displayTotals } from "@/server/payments/platformFee";
-import { ticketSubtotal } from "@/lib/payments/statusTicketAmounts";
+import { changedAmounts } from "@/lib/payments/amountChanged";
+import DiscountRow from "@/components/payments/DiscountRow";
 // ─── Types ────────────────────────────────────────────────────────────────────
 
 interface CartItem {
@@ -64,8 +64,11 @@ interface EnrollmentInfo {
   telegram_bot_username?: string | null;
   payment_mode?: "bank_transfer" | "mmqr" | "stripe" | "paypay" | "hitpay";
   mmqr_provider?: MmqrProvider;
-  platform_fee_mode?: string | null;
-  platform_fee_amount?: number | null;
+  // Worked out by the server, from the saved price once payment has started.
+  discount_amount: number;
+  promo_code: string | null;
+  platform_fee: number;
+  total_amount: number;
   class_image_url?: string | null;
   items?: CartItem[] | null;
   payment?: {
@@ -76,6 +79,11 @@ interface EnrollmentInfo {
     remaining_amount?: number | null;
     status?: string | null;
   } | null;
+}
+
+/** What the next payment asks for: a part-paid order's balance, else the total. */
+function amountDue(order: EnrollmentInfo): number {
+  return (order.status === "partial_payment" && order.payment?.remaining_amount) || order.total_amount;
 }
 
 interface AvailableClass {
@@ -294,8 +302,13 @@ function UploadSection({
   onUploadSuccess,
   isPartialReUpload,
   orgType,
+  amountDue,
+  onAmountChanged,
 }: {
   enrollmentRef: string;
+  /** What the page tells the buyer to transfer. */
+  amountDue: number;
+  onAmountChanged: () => void;
   onUploadSuccess: () => void;
   isPartialReUpload?: boolean;
   orgType: string;
@@ -371,6 +384,7 @@ function UploadSection({
     try {
       const formData = new FormData();
       formData.append("enrollment_ref", enrollmentRef);
+      formData.append("expected_total", String(amountDue));
       for (const file of selectedFiles) {
         formData.append("proof_image", file);
       }
@@ -401,6 +415,9 @@ function UploadSection({
       );
 
       if (!result.ok) {
+        // The chosen receipts stay selected; the buyer checks the new amount and
+        // presses the button again.
+        if (changedAmounts(result.body)) onAmountChanged();
         setUploadError({
           en: result.body.message || "Upload failed. Please try again.",
           mm: result.body.message_mm || "တင်သွင်းမှု မအောင်မြင်ပါ။ ထပ်မံကြိုးစားပါ။",
@@ -814,6 +831,7 @@ function DownloadReceiptButton({
   enrollment,
   orgType,
   totalFee,
+  discount,
   platformFee,
   feeFormatted,
   isCart,
@@ -823,8 +841,9 @@ function DownloadReceiptButton({
 }: {
   enrollment: EnrollmentInfo;
   orgType: string;
-  /** Tickets only. The fee is its own line so the rows sum to the total. */
+  /** Tickets before the discount. Discount and fee have their own lines, so the rows sum to the total. */
   totalFee: number;
+  discount: number;
   platformFee: number;
   feeFormatted: string;
   isCart: boolean;
@@ -1054,6 +1073,13 @@ function DownloadReceiptButton({
                 </div>
               </div>
 
+              {discount > 0 && (
+                <div style={{ display: "flex", justifyContent: "space-between", padding: "8px 14px", fontSize: "12.5px", color: "#6b7280" }}>
+                  <span>Promo discount{enrollment.promo_code ? ` (${enrollment.promo_code})` : ""}</span>
+                  <span style={{ color: "#1a6b3c" }}>-{discount.toLocaleString()}</span>
+                </div>
+              )}
+
               {platformFee > 0 && (
                 <div style={{ display: "flex", justifyContent: "space-between", padding: "8px 14px", fontSize: "12.5px", color: "#6b7280" }}>
                   <span>Online Platform Fee</span>
@@ -1280,10 +1306,11 @@ export default function PaymentInstructionsPage() {
       const res = await fetch("/api/public/payments/stripe", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ enrollmentRef: enrollment.enrollment_ref }),
+        body: JSON.stringify({ enrollmentRef: enrollment.enrollment_ref, expected_total: amountDue(enrollment) }),
       });
       const data = await res.json();
       if (!res.ok) {
+        if (changedAmounts(data)) refreshOrder();
         setStripeError(data.message || "Failed to create payment session.");
         return;
       }
@@ -1323,10 +1350,13 @@ export default function PaymentInstructionsPage() {
       const res = await fetch("/api/public/payments/hitpay", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ enrollmentRef: params.ref, method: "paynow_online" }),
+        body: JSON.stringify({ enrollmentRef: params.ref, method: "paynow_online", expected_total: enrollment ? amountDue(enrollment) : undefined }),
       });
       const data = await res.json();
-      if (!res.ok) throw new Error(data.message ?? "Failed to generate QR.");
+      if (!res.ok) {
+        if (changedAmounts(data)) refreshOrder();
+        throw new Error(data.message ?? "Failed to generate QR.");
+      }
 
 
       const dataUrl = await QRCode.toDataURL(data.qrCode as string, { width: 360, margin: 2 });
@@ -1352,10 +1382,13 @@ export default function PaymentInstructionsPage() {
       const res = await fetch("/api/public/payments/hitpay", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ enrollmentRef: params.ref, method: "card", redirectUrl }),
+        body: JSON.stringify({ enrollmentRef: params.ref, method: "card", redirectUrl, expected_total: enrollment ? amountDue(enrollment) : undefined }),
       });
       const data = await res.json();
-      if (!res.ok) throw new Error(data.message ?? "Failed to initiate card payment.");
+      if (!res.ok) {
+        if (changedAmounts(data)) refreshOrder();
+        throw new Error(data.message ?? "Failed to initiate card payment.");
+      }
       window.location.href = data.url;
     } catch (err) {
       setHitpayError(err instanceof Error ? err.message : "Something went wrong.");
@@ -1452,7 +1485,7 @@ export default function PaymentInstructionsPage() {
     };
   }, [ticketFetch]);
 
-  const handleUploadSuccess = useCallback(() => {
+  const refreshOrder = useCallback(() => {
     fetch(`/api/public/status?ref=${encodeURIComponent(params.ref)}`)
       .then((res) => res.json())
       .then((data: EnrollmentInfo) => {
@@ -1529,7 +1562,7 @@ export default function PaymentInstructionsPage() {
           if (dest) {
             window.location.href = dest;
           } else {
-            handleUploadSuccess();
+            refreshOrder();
           }
         } else if (data.enrollmentStatus === "rejected" || data.enrollmentStatus === "cancelled") {
           clearInterval(interval);
@@ -1543,7 +1576,7 @@ export default function PaymentInstructionsPage() {
     }, 3000);
 
     return () => clearInterval(interval);
-  }, [hitpayPolling, params.ref, enrollment?.intake_slug, handleUploadSuccess]);
+  }, [hitpayPolling, params.ref, enrollment?.intake_slug, refreshOrder]);
 
   const brandHeader = schoolName ? (
     <BrandHeader schoolName={schoolName} primaryColor={primaryColor} logoUrl={logoUrl} />
@@ -1565,50 +1598,16 @@ export default function PaymentInstructionsPage() {
   const qty = enrollment.quantity ?? 1;
   const currency = enrollment.currency ?? "MMK";
   const isCart = enrollment.items != null && enrollment.items.length > 0;
-  const totalFee = ticketSubtotal({
-    items: enrollment.items,
-    fee_amount: enrollment.fee_amount,
-    quantity: qty,
-  });
-  // Ticket subtotal above; the fee is added here from the same calculator the
-  // payment routes use, so the figure shown matches what the gateway charged.
+  // All worked out by /api/public/status with the code the payment routes use,
+  // so this screen and the amount charged cannot disagree. Tickets here are
+  // before the discount.
+  const totalFee = enrollment.fee_amount ?? 0;
+  const { discount_amount: discount, platform_fee: platformFee, total_amount: grandTotal } = enrollment;
   // A "GA 3-Pack" line is quantity 1 but three tickets; the status endpoint
   // counts that. The fallback is the pre-package count.
   const ticketCount = enrollment.ticket_count ?? (isCart
     ? enrollment.items!.reduce((sum, i) => sum + i.quantity, 0)
     : qty);
-  // Once a gateway order exists its amount is fixed — the QR encodes it, and
-  // the provider will charge exactly that. Recomputing from the tenant's
-  // current settings means an admin changing the fee while an order is
-  // awaiting payment makes this screen disagree with the code the buyer is
-  // about to scan.
-  //
-  // The status endpoint returns the most recent payment row, which for a
-  // superseded KBZPay order is the live one, so its amount is the figure the
-  // buyer will actually be charged. displayTotals falls back to the configured
-  // fee whenever that amount is below the ticket subtotal — a partial-payment
-  // remainder — so a top-up row cannot be mistaken for an order total.
-  const gatewayRow = enrollment.payment
-    ? {
-        amount: enrollment.payment.total_amount ?? null,
-        platform_fee: enrollment.payment.platform_fee ?? null,
-      }
-    : null;
-
-  const { platformFee, total: grandTotal } = displayTotals(
-    totalFee,
-    gatewayRow,
-    computePlatformFee(
-      {
-        payment_mode: enrollment.payment_mode,
-        platform_fee_mode: enrollment.platform_fee_mode,
-        platform_fee_amount: enrollment.platform_fee_amount,
-      },
-      totalFee,
-      ticketCount,
-    ),
-  );
-
   const feeEn = formatCurrencySimple(grandTotal, currency);
   const feeMm = currency === "MMK" ? formatAmount(grandTotal) : null;
   const showUpload = enrollment.status === "pending_payment" || enrollment.status === "partial_payment";
@@ -1785,6 +1784,12 @@ export default function PaymentInstructionsPage() {
                 <span>Tickets ({ticketCount})</span>
                 <span>{formatCurrencySimple(totalFee, currency)}</span>
               </div>
+              <DiscountRow
+                amount={discount}
+                code={enrollment.promo_code}
+                currency={currency}
+                className="mb-2 flex items-center justify-between text-xs text-gray-500"
+              />
               <div className="mb-3 flex items-center justify-between text-xs text-gray-500">
                 <span>Online platform fee</span>
                 <span>{platformFee > 0 ? formatCurrencySimple(platformFee, currency) : "No fee"}</span>
@@ -1816,6 +1821,7 @@ export default function PaymentInstructionsPage() {
             enrollment={enrollment}
             orgType={orgType}
             totalFee={totalFee}
+            discount={discount}
             platformFee={platformFee}
             feeFormatted={feeEn}
             isCart={isCart}
@@ -1877,6 +1883,12 @@ export default function PaymentInstructionsPage() {
                   </span>
                 </div>
               )}
+              <DiscountRow
+                amount={discount}
+                code={enrollment.promo_code}
+                currency={currency}
+                className="flex justify-between text-sm text-gray-700"
+              />
               {platformFee > 0 && (
                 <div className="flex justify-between text-sm">
                   <span className="text-gray-700">Online Platform Fee / <span className="font-myanmar">အွန်လိုင်း ဝန်ဆောင်ခ</span></span>
@@ -2255,15 +2267,14 @@ export default function PaymentInstructionsPage() {
       {showQRModal && enrollment && (
         <QRPaymentModal
           enrollmentRef={enrollment.enrollment_ref}
-          amount={isPartialReUpload && enrollment.payment?.remaining_amount
-            ? enrollment.payment.remaining_amount
-            : grandTotal}
+          amount={amountDue(enrollment)}
+          onAmountChanged={refreshOrder}
           studentName={enrollment.student_name_en}
           receiverName={schoolName}
           provider={paymentMode === "paypay" ? "paypay" : mmqrProvider}
           onSuccess={() => {
             setShowQRModal(false);
-            handleUploadSuccess();
+            refreshOrder();
           }}
           onClose={() => setShowQRModal(false)}
         />
@@ -2342,7 +2353,9 @@ export default function PaymentInstructionsPage() {
             <UploadSection
               orgType={orgType}
               enrollmentRef={enrollment.enrollment_ref}
-              onUploadSuccess={handleUploadSuccess}
+              onUploadSuccess={refreshOrder}
+              amountDue={amountDue(enrollment)}
+              onAmountChanged={refreshOrder}
               isPartialReUpload={isPartialReUpload}
             />
           </div>

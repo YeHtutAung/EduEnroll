@@ -12,11 +12,11 @@ import { clientIpFrom, publicEnrollmentLookupLimiter } from "@/lib/rateLimit";
 import {
   admissionCount,
   computePlatformFee,
-  displayTotals,
   selectOrderPayment,
 } from "@/server/payments/platformFee";
 import { summarisePartialPayment } from "@/server/payments/partialPayment";
 import { repairInterruptedFulfilment } from "@/server/payments/repairFulfilment";
+import { ORDER_PRICE_COLUMNS, orderAmounts, type OrderPriceRow } from "@/server/payments/orderAmounts";
 
 // "Not found" and "the query failed" are different answers, and only the first
 // is an enumeration signal.
@@ -85,7 +85,8 @@ export async function GET(
       class_id,
       classes(level, fee_amount, pack_size, intakes(id, name, slug)),
       quantity,
-      payments(stripe_payment_intent_id, status, payment_method, card_brand, card_last4, amount, platform_fee, received_amount, created_at)
+      payments(stripe_payment_intent_id, status, payment_method, card_brand, card_last4, amount, platform_fee, received_amount, created_at),
+      ${ORDER_PRICE_COLUMNS}
     `)
     .eq("enrollment_ref", params.ref.trim())
     .eq("tenant_id", tenantId)
@@ -286,10 +287,9 @@ export async function GET(
   //
   // Before payment there is no such record, and quoting the current setting is
   // correct: it is what the buyer would be charged.
-  const { platformFee, total: displayTotal } = displayTotals(
-    ticketSubtotal,
-    orderPayment,
-    computePlatformFee(
+  //
+  // An order with a saved price answers from that price instead.
+  const amounts = orderAmounts(enrollment, { ticketSubtotal, feeIfUnpaid: computePlatformFee(
       {
         payment_mode: tenant?.payment_mode,
         platform_fee_mode: tenant?.platform_fee_mode,
@@ -297,8 +297,7 @@ export async function GET(
       },
       ticketSubtotal,
       admissionCount(items),
-    ),
-  );
+    ) }, orderPayment);
 
   return NextResponse.json({
     enrollment_ref: enrollment.enrollment_ref,
@@ -308,11 +307,14 @@ export async function GET(
     // Ticket subtotal and the fee, plus the combined figure the payer was
     // charged. Sent as a split so the confirmation screen can show what the
     // total is made of instead of one number the buyer cannot account for.
-    ticket_subtotal: ticketSubtotal,
-    platform_fee: platformFee,
+    ticket_subtotal: amounts.ticketSubtotal,
+    discount_amount: amounts.discount,
+    promo_code: amounts.promoCode,
+    price_locked: amounts.locked,
+    platform_fee: amounts.platformFee,
     // The amount actually charged where one exists, so a later settings change
     // cannot alter what a completed order reports.
-    total_amount: displayTotal,
+    total_amount: amounts.total,
     items,
     intake_id:
       (enrollment.classes as { intakes?: { id: string } | null } | null)?.intakes?.id ??
@@ -546,7 +548,7 @@ interface TicketRow {
   attendee?: { label?: unknown } | null;
 }
 
-interface EnrollmentRow {
+interface EnrollmentRow extends OrderPriceRow {
   id: string;
   enrollment_ref: string;
   status: string;
