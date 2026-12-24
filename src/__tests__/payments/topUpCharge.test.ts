@@ -246,3 +246,37 @@ describe.each(Object.keys(ROUTES))("%s with a saved price", (route) => {
     expect(await charge(route)).toEqual({ status: 503, amount: undefined });
   });
 });
+
+// The live price and fee (50,000 and 9,000) differ from the saved ones, so a
+// screen that worked the total out again would show another figure.
+describe("what a discounted order shows", () => {
+  const saved = {
+    price_locked_at: "2026-01-01T00:00:00Z", locked_ticket_subtotal: 40_000, locked_discount: 4_000, locked_platform_fee: 3_000,
+    promo_redemptions: [{ code: "SKY10", discount_amount: 4_000 }],
+  };
+  const get = async (path: "status" | "enrollment") => {
+    const req = new NextRequest("https://t.kuunyi.com/api/public/x?ref=R");
+    if (path === "status") return (await (await import("@/app/api/public/status/route")).GET(req)).json();
+    return (await (await import("@/app/api/public/enrollment/[ref]/route")).GET(req, { params: { ref: "R" } })).json();
+  };
+
+  it.each(["status", "enrollment"] as const)("%s answers from the saved price", async (path) => {
+    setOrder(50_000, 9_000, [{ ...topUpRow(39_000), platform_fee: 3_000, status: "awaiting_payment" }], "pending_payment");
+    Object.assign(enrollment, saved);
+    expect(await get(path)).toMatchObject({
+      discount_amount: 4_000, promo_code: "SKY10", price_locked: true, platform_fee: 3_000, total_amount: 39_000,
+      ...(path === "status" ? { fee_amount: 40_000, unit_fee_amount: 40_000 } : { ticket_subtotal: 40_000 }),
+    });
+  });
+
+  it.each(["status", "enrollment"] as const)("%s takes a held code off before payment starts", async (path) => {
+    setOrder(50_000, 9_000, [], "pending_payment");
+    Object.assign(enrollment, { promo_redemptions: { code: "SKY10", discount_amount: 5_000 } });
+    expect(await get(path)).toMatchObject({ discount_amount: 5_000, price_locked: false, platform_fee: 9_000, total_amount: 54_000 });
+  });
+
+  it.each(["status", "enrollment"] as const)("%s is unchanged for an order with no code", async (path) => {
+    setOrder(50_000, 9_000, [], "pending_payment");
+    expect(await get(path)).toMatchObject({ discount_amount: 0, promo_code: null, price_locked: false, platform_fee: 9_000, total_amount: 59_000 });
+  });
+});

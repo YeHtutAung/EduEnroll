@@ -15,6 +15,7 @@ import {
 } from "@/server/tickets/eticketEmailAttachment";
 import { loadEventEmailTerms } from "@/server/notifications/eventEmailTerms";
 import { loadEventEmailImages } from "@/server/notifications/eventEmailImages";
+import { loadTicketAmounts } from "@/server/payments/orderPrice";
 
 // ─── GET /api/public/payments/abank/status?ref=AB-xxx ───────────────────────
 // Polls ABank enquiry API and updates local payment record.
@@ -141,7 +142,8 @@ export async function GET(request: NextRequest) {
             // The payer was charged the fee-inclusive amount recorded on the
             // payment row, so the notification quotes that rather than
             // re-summing the tickets, which would understate what they paid.
-            const total = payment.amount ?? items.reduce((s, i) => s + i.fee_amount * i.quantity, 0);
+            const subtotal = items.reduce((s, i) => s + i.fee_amount * i.quantity, 0);
+            const total = payment.amount ?? (await loadTicketAmounts(supabase, payment.enrollment_id, subtotal)).netTickets;
             feeFormatted = String(total).replace(/\B(?=(\d{3})+(?!\d))/g, ",");
           }
         } else {
@@ -152,7 +154,8 @@ export async function GET(request: NextRequest) {
             .single()) as { data: { level: string; fee_amount: number } | null; error: unknown };
           if (cls) {
             classLevel = cls.level;
-            const total = cls.fee_amount * (enrollment.quantity ?? 1);
+            const subtotal = cls.fee_amount * (enrollment.quantity ?? 1);
+            const total = (await loadTicketAmounts(supabase, payment.enrollment_id, subtotal)).netTickets;
             feeFormatted = String(total).replace(/\B(?=(\d{3})+(?!\d))/g, ",");
           }
         }

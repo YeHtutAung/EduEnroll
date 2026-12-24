@@ -4,6 +4,7 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { formatCurrency } from "@/lib/utils";
 import { sendTextMessage, sendQuickReplies, sendButtonTemplate } from "./send";
 import type { Enrollment, Class, Payment, BankAccount, MenuButton } from "@/types/database";
+import { orderAmounts, type OrderPriceRow } from "@/server/payments/orderAmounts";
 
 // ─── Org type ────────────────────────────────────────────────────────────────
 
@@ -576,11 +577,11 @@ export async function sendStatusCheck(
 
   const { data: enrollment } = (await supabase
     .from("enrollments")
-    .select("*, classes(level, fee_amount)")
+    .select("*, classes(level, fee_amount), promo_redemptions(code, discount_amount)")
     .eq("enrollment_ref", ref)
     .eq("tenant_id", tenantId)
     .single()) as {
-    data: (Enrollment & { classes: Pick<Class, "level" | "fee_amount"> | null }) | null;
+    data: (Enrollment & OrderPriceRow & { classes: Pick<Class, "level" | "fee_amount"> | null }) | null;
     error: unknown;
   };
 
@@ -645,7 +646,11 @@ export async function sendStatusCheck(
 
     if (enrollment.classes) {
       reply += `${l.statusLevelLabel.en} / ${l.statusLevelLabel.mm}: ${l.levelPrefix}${enrollment.classes.level}\n`;
-      reply += `${l.statusFeeLabel.en} / ${l.statusFeeLabel.mm}: ${formatCurrency(enrollment.classes.fee_amount, currency)}\n`;
+      const { netTickets } = orderAmounts(enrollment, {
+        ticketSubtotal: enrollment.classes.fee_amount * (enrollment.quantity ?? 1),
+        feeIfUnpaid: 0,
+      });
+      reply += `${l.statusFeeLabel.en} / ${l.statusFeeLabel.mm}: ${formatCurrency(netTickets, currency)}\n`;
     }
 
     reply += `\nStatus: ${statusLabel.en}\nအခြေအနေ: ${statusLabel.mm}`;
