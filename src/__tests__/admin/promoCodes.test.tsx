@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
-import PromoCodeForm from "@/app/admin/promo-codes/PromoCodeForm";
+import PromoCodeForm, { unreadableField } from "@/app/admin/promo-codes/PromoCodeForm";
 import PromoCodeList from "@/app/admin/promo-codes/PromoCodeList";
 import Sidebar from "@/components/admin/Sidebar";
 import type { PromoCodeView } from "@/lib/promo/promoCode";
@@ -55,6 +55,22 @@ describe("PromoCodeForm", () => {
     expect(html).toContain("A buyer has used this code");
     for (const id of ["promo-code", "promo-type", "promo-value", "promo-event", "promo-start"]) expect(field(html, id)).toContain('disabled=""');
     for (const id of ["promo-end", "promo-limit"]) expect(field(html, id)).not.toContain("disabled=\"\"");
+  });
+});
+
+describe("unreadableField", () => {
+  const el = (id: string, badInput: boolean) => ({ id, validity: { badInput } });
+
+  // The browser reports a half-typed date or number as "", which would save as "no end date" or "no limit".
+  it("names a field the browser could not read", () => {
+    expect(unreadableField([el("promo-code", false), el("promo-end", true)])).toBe("Finish the last day, or clear it.");
+    expect(unreadableField([el("promo-start", true)])).toBe("Finish the first day, or clear it.");
+    expect(unreadableField([el("promo-limit", true)])).toMatch(/use limit/);
+    expect(unreadableField([el("promo-value", true)])).toMatch(/discount/);
+  });
+
+  it("lets readable and empty fields through", () => {
+    expect(unreadableField([el("promo-end", false), { id: "" }])).toBeNull();
   });
 });
 
