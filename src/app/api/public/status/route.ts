@@ -10,6 +10,7 @@ import { enrollmentStatusLabels, statusNotFoundMessage } from "@/lib/enrollment/
 import { clientIpFrom, publicEnrollmentLookupLimiter } from "@/lib/rateLimit";
 import { computePlatformFee } from "@/server/payments/platformFee";
 import { orderAmounts, type OrderPriceRow } from "@/server/payments/orderAmounts";
+import { promoAvailable } from "@/server/promo/promoAvailable";
 
 // The answer is about one buyer's order, so no shared cache may keep a copy.
 const NO_STORE = { "Cache-Control": "no-store" };
@@ -67,7 +68,7 @@ const PAYMENT_STATUS_LABELS: Record<PaymentStatus, { en: string; mm: string }> =
 // ─── Joined row types ─────────────────────────────────────────────────────────
 
 interface EnrollmentWithClass extends Enrollment {
-  classes: Pick<Class, "id" | "level" | "fee_amount" | "image_url" | "pack_size"> & {
+  classes: Pick<Class, "id" | "intake_id" | "level" | "fee_amount" | "image_url" | "pack_size"> & {
     intakes: Pick<Intake, "name" | "year" | "slug"> | null;
   } | null;
 }
@@ -132,7 +133,7 @@ export async function GET(request: NextRequest) {
   // ── Fetch enrollment with class info ─────────────────────────────
   const { data: enrollment, error: enrollmentError } = await supabase
     .from("enrollments")
-    .select("*, classes(id, level, fee_amount, image_url, pack_size, intakes(name, year, slug)), promo_redemptions(code, discount_amount)")
+    .select("*, classes(id, intake_id, level, fee_amount, image_url, pack_size, intakes(name, year, slug)), promo_redemptions(code, discount_amount)")
     .eq("enrollment_ref", ref)
     .eq("tenant_id", tenantId)
     .single() as EnrollmentResult;
@@ -174,17 +175,19 @@ export async function GET(request: NextRequest) {
   // payment page's per_ticket fee preview counts this, as the routes do.
   let ticketCount = (enrollment.quantity ?? 1) * Math.max(1, enrollment.classes?.pack_size ?? 1);
   let cartIntakeInfo: Pick<Intake, "name" | "year" | "slug"> | null = null;
+  const intakeIds: (string | null | undefined)[] = [enrollment.classes?.intake_id];
 
   if (enrollment.class_id === null) {
     const { data: items } = await supabase
       .from("enrollment_items")
-      .select("quantity, fee_amount, classes(level, image_url, pack_size, intakes(name, year, slug))")
+      .select("quantity, fee_amount, classes(intake_id, level, image_url, pack_size, intakes(name, year, slug))")
       .eq("enrollment_id", enrollment.id) as {
-      data: { quantity: number; fee_amount: number; classes: { level: string; image_url: string | null; pack_size: number | null; intakes: Pick<Intake, "name" | "year" | "slug"> | null } | null }[] | null;
+      data: { quantity: number; fee_amount: number; classes: { intake_id: string; level: string; image_url: string | null; pack_size: number | null; intakes: Pick<Intake, "name" | "year" | "slug"> | null } | null }[] | null;
       error: unknown;
     };
 
     if (items && items.length > 0) {
+      intakeIds.push(...items.map((i) => i.classes?.intake_id));
       ticketCount = items.reduce((n, i) => n + i.quantity * Math.max(1, i.classes?.pack_size ?? 1), 0);
       cartItems = items.map((i) => ({
         class_level: i.classes?.level ?? "Unknown",
@@ -273,6 +276,14 @@ export async function GET(request: NextRequest) {
   const displayUnitFee =
     unitFeeAmount !== null && amounts.locked ? amounts.ticketSubtotal / (enrollment.quantity || 1) : unitFeeAmount;
 
+  const showPromoBox = await promoAvailable(supabase, {
+    tenantId,
+    status: enrollment.status,
+    enrolledAt: enrollment.enrolled_at,
+    paymentStarted: amounts.locked || payment !== null,
+    intakeIds,
+  });
+
   const enrollmentLabel = enrollmentStatusLabels(tenantInfo?.org_type)[enrollment.status];
 
   // Bots live in tenant_bots (moved in migration 071). Buyers link to the
@@ -301,6 +312,7 @@ export async function GET(request: NextRequest) {
     discount_amount:  amounts.discount,
     promo_code:       amounts.promoCode,
     price_locked:     amounts.locked,
+    promo_available:  showPromoBox,
     platform_fee:     amounts.platformFee,
     total_amount:     amounts.total,
     fee_formatted:    displayFee != null ? formatCurrency(displayFee, tenantInfo?.currency || "MMK") : null,
