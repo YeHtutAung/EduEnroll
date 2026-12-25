@@ -33,6 +33,7 @@ The owner can change any of them when reviewing this plan.
 | D3 | "Discounts" counts confirmed orders only, like revenue. | Revenue plus discounts is then the full ticket price of what was sold. |
 | D4 | The discount line appears only when there is a discount. | Tenants that don't use codes see the page as it is today. |
 | D5 | If the saved price or discount can't be read, the GA4 event waits and is tried again. | This is what already happens when the tickets can't be read. A wrong price can't be corrected in GA4 afterwards. |
+| D6 | If an order holds two lines of one ticket type, the discount comes off once. GA4 and the list of rejected orders join such lines. | Checkout merges them today, but the database allows two, and the discount is saved once per type. Found by Codex in review. |
 
 ## How this plan was checked
 
@@ -40,12 +41,12 @@ The code below was built and run on `dev` at `26b8074f` on 2026-12-25.
 
 | Check | Result |
 |---|---|
-| Full test suite | 276 files, 5,018 tests, all pass |
-| Database tests on the local Supabase stack | 26 files, 528 tests, all pass. 10 are new; the reports run as signed-in staff, and GA4 through the real sender with only Google's address faked. |
+| Full test suite | 276 files, 5,019 tests, all pass |
+| Database tests on the local Supabase stack | 26 files, 531 tests, all pass. 13 are new; the reports run as signed-in staff, and GA4 through the real sender with only Google's address faked. |
 | The new tests against the old code | They fail for the expected reason |
 | Migration, rollback, migration again | No errors. The rollback restores both functions and the read rules exactly. |
-| 20,000 made-up orders with no codes, old report against new | Identical, apart from the new `discounts` figure. About 1.5 seconds each. |
-| The same orders, 15,000 with a code | 1.5 seconds |
+| 20,000 made-up orders with no codes, old report against new | Identical, apart from the new `discounts` figure. About 1.5 seconds each. The list of rejected orders is identical too. |
+| The same orders, 15,000 with a code | Report 1.7 seconds, list of rejected orders 2.7 seconds |
 | Type-check, lint, `next build` | Exit 0 |
 
 **Not proven yet:**
@@ -119,6 +120,12 @@ describe("ga4Items", () => {
     expect(ga4Items([vip, ga], new Map([["vip", 6_000]]))).toEqual([
       { id: "vip", name: "VIP", price: 27_000, quantity: 2 },
       { id: "ga", name: "GA", price: 20_000, quantity: 3 },
+    ]);
+  });
+
+  it("joins two lines of one ticket type, and takes the discount off once", () => {
+    expect(ga4Items([ga, { ...ga, quantity: 1, total: 20_000 }], new Map([["ga", 8_000]]))).toEqual([
+      { id: "ga", name: "GA", price: 18_000, quantity: 4 },
     ]);
   });
 
@@ -201,12 +208,20 @@ export interface Ga4Line {
 export type Ga4Item = { id: string; name: string; price: number; quantity: number };
 
 /**
- * The items GA4 is sent, after each line's promo discount. They always add up
- * to what the tickets cost. A line that can't be divided evenly by its quantity
+ * The items GA4 is sent, after each ticket type's promo discount. They always add
+ * up to what the tickets cost. The discount is saved once per type, so lines of
+ * one type are joined first. A line that can't be divided evenly by its quantity
  * goes as one item, with the quantity in its name, so no unit price is rounded.
  */
 export function ga4Items(lines: Ga4Line[], discounts: Map<string, number>): Ga4Item[] {
-  return lines.map(({ id, name, quantity, total }) => {
+  const byType = new Map<string, Ga4Line>();
+  for (const line of lines) {
+    const seen = byType.get(line.id);
+    byType.set(line.id, seen
+      ? { ...seen, quantity: seen.quantity + line.quantity, total: seen.total + line.total }
+      : line);
+  }
+  return Array.from(byType.values()).map(({ id, name, quantity, total }) => {
     const net = total - (discounts.get(id) ?? 0);
     return net % quantity === 0
       ? { id, name, price: net / quantity, quantity }
@@ -550,6 +565,35 @@ describe("sales_analytics", () => {
   });
 });
 
+// Checkout merges repeated ticket types into one line, but the database allows
+// two, and the discount is saved once per type.
+describe("an order with two lines of one ticket type", () => {
+  const twice = (w: World): Line[] => [[w.ga, 20_000, 1], [w.ga, 20_000, 1]];
+
+  it("takes the discount off once", async () => {
+    const w = await makeWorld();
+    await makeCode(w, "FLAT", "fixed", 4_000);
+    const order = await makeCart(w, twice(w));
+    await apply(w, order, "FLAT");
+    await setStatus(order, "confirmed");
+    const r = await report(w);
+    expect(r.kpis).toMatchObject({ revenue: 36_000, discounts: 4_000, tickets: 2 });
+    expect(r.mix).toEqual([{ type: "GA", tickets: 2, revenue: 36_000 }]);
+    expect(r.price_tiers).toMatchObject([{ unit_price: 20_000, tickets: 2 }]);
+  });
+
+  it("lists it once when rejected, even if the discount is more than one line", async () => {
+    const w = await makeWorld();
+    await makeCode(w, "BIG", "fixed", 30_000);
+    const order = await makeCart(w, twice(w));
+    await apply(w, order, "BIG");
+    await setStatus(order, "rejected");
+    expect((await report(w)).kpis).toMatchObject({ rejected_value: 10_000 });
+    const rows = await as<{ fee: string; qty: number }>(w, "staff", `SELECT * FROM sales_not_converted($1)`, [w.intake]);
+    expect(rows.map((r) => [r.qty, Number(r.fee)])).toEqual([[2, 10_000]]);
+  });
+});
+
 describe("who can read discounts", () => {
   it("shows them to the tenant's staff, and to no other tenant", async () => {
     const [w, other] = [await makeWorld(), await makeWorld()];
@@ -574,6 +618,12 @@ describe("GA4 purchase", () => {
         { item_name: "GA", price: 18_000, quantity: 2 },
         { item_name: "VIP", price: 27_000, quantity: 1 },
       ],
+    ],
+    [
+      "a cart with one ticket type on two lines",
+      (w) => makeCart(w, [[w.ga, 20_000, 1], [w.ga, 20_000, 2]]),
+      60_000,
+      [{ item_name: "GA", price: 18_000, quantity: 3 }],
     ],
     ["a single-type order", (w) => makeSingle(w, w.ga, 2), 40_000, [{ item_name: "GA", price: 18_000, quantity: 2 }]],
   ])("sends %s at the price paid, even after the ticket price changes", async (_kind, make, subtotal, items) => {
@@ -621,7 +671,7 @@ describe("GA4 purchase", () => {
 Start Docker Desktop and the local stack first.
 
 Run: `npx vitest run --config vitest.db.config.ts src/__tests__/db/promo-reports.db.test.ts`
-Expected: 8 fail, because the reports ignore discounts. The 2 GA4 tests pass, from Task 1.
+Expected: 10 fail, because the reports ignore discounts. The 3 GA4 tests pass, from Task 1.
 
 - [ ] **Step 3: Write the migration and its rollback**
 
@@ -636,10 +686,13 @@ Expected: 8 fail, because the reports ignore discounts. The 2 GA4 tests pass, fr
 --   gross     a line before its discount. A single-type order uses its saved
 --             price, then the price its code was applied to, then today's price.
 --             Cart lines already carry their own price.
---   discount  the line's share, from promo_redemption_lines.
+--   discount  the ticket type's share, from promo_redemption_lines. It is saved
+--             once per type, so if an order holds two lines of one type, only the
+--             first carries it. Lines are always added up by type or more.
 --   fee       gross - discount. Every revenue figure adds this up.
 -- 'price_tiers' groups by gross, so a discount never makes a new price tier.
--- 'discounts' is new. An order with no code and no saved price is unchanged.
+-- 'discounts' is new. An order with no code and no saved price is unchanged,
+-- except that sales_not_converted lists a ticket type once per order.
 --
 -- SECURITY INVOKER, as before: row-level security on the promo tables applies
 -- too. Access is unchanged; CREATE OR REPLACE keeps the grants.
@@ -692,7 +745,8 @@ event_lines AS (
     CASE WHEN ei.id IS NOT NULL THEN ei.fee_amount::bigint * ei.quantity
          ELSE coalesce(e.locked_ticket_subtotal, pr.ticket_subtotal,
                        c.fee_amount::bigint * coalesce(e.quantity, 1)) END AS gross,
-    coalesce(pl.discount_amount, 0)::bigint                  AS discount
+    CASE WHEN row_number() OVER (PARTITION BY e.id, c.id ORDER BY ei.id) = 1
+         THEN coalesce(pl.discount_amount, 0) ELSE 0 END::bigint AS discount
   FROM public.enrollments e
   JOIN public.intakes i ON i.id = p_intake_id
   LEFT JOIN public.enrollment_items ei
@@ -858,11 +912,11 @@ SELECT
   e.email::text,
   e.phone::text,
   c.level,
-  (CASE WHEN ei.id IS NOT NULL THEN ei.quantity ELSE coalesce(e.quantity, 1) END)::int,
-  CASE WHEN ei.id IS NOT NULL THEN ei.fee_amount::bigint * ei.quantity
-       ELSE coalesce(e.locked_ticket_subtotal, pr.ticket_subtotal,
-                     c.fee_amount::bigint * coalesce(e.quantity, 1)) END
-    - coalesce(pl.discount_amount, 0),
+  sum(CASE WHEN ei.id IS NOT NULL THEN ei.quantity ELSE coalesce(e.quantity, 1) END)::int,
+  (sum(CASE WHEN ei.id IS NOT NULL THEN ei.fee_amount::bigint * ei.quantity
+            ELSE coalesce(e.locked_ticket_subtotal, pr.ticket_subtotal,
+                          c.fee_amount::bigint * coalesce(e.quantity, 1)) END)
+    - coalesce(max(pl.discount_amount), 0))::bigint,
   e.enrolled_at
 FROM public.enrollments e
 JOIN public.intakes i ON i.id = p_intake_id
@@ -880,6 +934,7 @@ WHERE c.intake_id = p_intake_id
   AND (p_from IS NULL OR (e.enrolled_at AT TIME ZONE 'Asia/Yangon')::date >= p_from)
   AND (p_to   IS NULL OR (e.enrolled_at AT TIME ZONE 'Asia/Yangon')::date <= p_to)
   AND (p_class_id IS NULL OR c.id = p_class_id)
+GROUP BY e.id, c.id
 ORDER BY e.enrolled_at DESC, e.enrollment_ref, c.level;
 $$;
 
@@ -1131,7 +1186,7 @@ Expected: no errors.
 - [ ] **Step 5: Run the test again**
 
 Run: `npx vitest run --config vitest.db.config.ts src/__tests__/db/promo-reports.db.test.ts`
-Expected: PASS, 10 tests.
+Expected: PASS, 13 tests.
 
 - [ ] **Step 6: Commit**
 
