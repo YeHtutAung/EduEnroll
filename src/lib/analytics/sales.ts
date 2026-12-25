@@ -60,7 +60,8 @@ export function pickDefaultIntake<T extends { id: string; name: string }>(
 // ─── Raw shape returned by public.sales_analytics ───────────────────────────
 export interface RawSalesAnalytics {
   kpis: {
-    revenue: number;
+    revenue: number; // after promo discounts
+    discounts?: number; // absent until the database has 20261227120000
     tickets: number;
     confirmed_orders: number;
     unique_buyers: number;
@@ -97,7 +98,8 @@ export interface RawSalesAnalytics {
 // ─── Shape the page renders ─────────────────────────────────────────────────
 export interface SalesMetrics {
   kpis: {
-    revenue: number;
+    revenue: number; // after promo discounts
+    discounts: number;
     tickets: number;
     confirmedOrders: number;
     avgOrderValue: number | null;
@@ -263,6 +265,7 @@ export function deriveSalesMetrics(raw: RawSalesAnalytics, wallets: RawWalletRow
   return {
     kpis: {
       revenue,
+      discounts: n(k.discounts),
       tickets: n(k.tickets),
       confirmedOrders,
       avgOrderValue: ratio(revenue, confirmedOrders),
