@@ -310,7 +310,11 @@ function KpiRow({ m }: { m: SalesMetrics }) {
   const change = l7.changePct;
   return (
     <div className="grid grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-3">
-      <Kpi label="Confirmed revenue" value={formatMMK(k.revenue)} />
+      <Kpi
+        label="Confirmed revenue"
+        value={formatMMK(k.revenue)}
+        sub={k.discounts > 0 ? `After ${formatMMK(k.discounts)} in promo discounts` : undefined}
+      />
       <Kpi label="Tickets sold" value={num(k.tickets)} />
       <Kpi
         label="Confirmed orders"
@@ -462,7 +466,7 @@ function MixTable({ m, colorOf }: { m: SalesMetrics; colorOf: (t: string) => str
 // ─── 4. Price tiers ─────────────────────────────────────────────────────────
 function PriceTierTable({ m }: { m: SalesMetrics }) {
   return (
-    <Card title="Price tiers" sub="Unit price = line fee ÷ qty. Dates in MMT.">
+    <Card title="Price tiers" sub="Ticket price before any promo discount. Dates in MMT.">
       {m.priceTiers.length === 0 ? (
         <EmptyNote>No confirmed tickets.</EmptyNote>
       ) : (

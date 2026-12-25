@@ -12,6 +12,7 @@ import {
   type PlatformRequest,
   type SendOutcome,
 } from "@/lib/conversions/payloads";
+import { ga4Items, type Ga4Item } from "@/lib/conversions/ga4Items";
 import { resolveSendMode } from "@/server/conversions/config";
 
 // See docs/superpowers/specs/2026-11-02-purchase-conversion-design.md, section 5.
@@ -87,34 +88,57 @@ async function post(request: PlatformRequest, platform: ConversionPlatform): Pro
 }
 
 type Ga4Order = {
-  items: { id: string; name: string; price: number; quantity: number }[];
+  items: Ga4Item[];
   festivalName: string | null;
   eventSlug: string | null;
 };
 type ClassInfo = { level: string; intakes: { name: string | null; slug: string | null } | null } | null;
+type HeldDiscount = {
+  ticket_subtotal: number;
+  promo_redemption_lines: { class_id: string; discount_amount: number }[];
+};
 
 /**
- * The tickets, as the same IDs, names and prices the event page reports in
- * view_item and begin_checkout. A cart order has item rows; a single-ticket order
- * may only have class_id. Null when a read failed, so the row stays pending.
+ * The tickets, with the IDs and names the event page reports in view_item and
+ * begin_checkout, at the price paid after any promo discount. A cart order has
+ * item rows, which keep their price. A single-ticket order may only have class_id,
+ * so it uses the order's saved price: the ticket's price can change before a
+ * retry. Null when a read failed, so the row stays pending.
  */
 async function readGa4Order(
   supabase: ReturnType<typeof createAdminClient>,
   enrollmentId: string,
   enrollment: { class_id?: string | null; quantity?: number | null } | null,
 ): Promise<Ga4Order | null> {
-  const { data: rows, error } = (await supabase
-    .from("enrollment_items")
-    .select("class_id, quantity, fee_amount, classes(level, intakes(name, slug))")
-    .eq("enrollment_id", enrollmentId)) as unknown as {
-    data: { class_id: string; quantity: number; fee_amount: number; classes: ClassInfo }[] | null;
-    error: DbError;
-  };
-  if (error) return null;
+  const [{ data: rows, error }, { data: order, error: orderError }] = (await Promise.all([
+    supabase
+      .from("enrollment_items")
+      .select("class_id, quantity, fee_amount, classes(level, intakes(name, slug))")
+      .eq("enrollment_id", enrollmentId),
+    supabase
+      .from("enrollments")
+      .select(
+        "locked_ticket_subtotal, promo_redemptions(ticket_subtotal, promo_redemption_lines(class_id, discount_amount))",
+      )
+      .eq("id", enrollmentId)
+      .maybeSingle(),
+  ])) as unknown as [
+    {
+      data: { class_id: string; quantity: number; fee_amount: number; classes: ClassInfo }[] | null;
+      error: DbError;
+    },
+    {
+      // PostgREST may embed one row or a list.
+      data: { locked_ticket_subtotal: number | null; promo_redemptions: HeldDiscount | HeldDiscount[] | null } | null;
+      error: DbError;
+    },
+  ];
+  if (error || orderError) return null;
+  const held = [order?.promo_redemptions ?? []].flat()[0] ?? null;
 
   let lines = (rows ?? []).map((r) => ({
     id: r.class_id,
-    price: r.fee_amount,
+    total: r.fee_amount * r.quantity,
     quantity: r.quantity,
     info: r.classes,
   }));
@@ -129,12 +153,17 @@ async function readGa4Order(
     };
     if (clsError) return null;
     if (cls) {
-      lines = [{ id: cls.id, price: cls.fee_amount, quantity: enrollment.quantity ?? 1, info: cls }];
+      const quantity = enrollment.quantity ?? 1;
+      const total = order?.locked_ticket_subtotal ?? held?.ticket_subtotal ?? cls.fee_amount * quantity;
+      lines = [{ id: cls.id, total, quantity, info: cls }];
     }
   }
 
   return {
-    items: lines.map((l) => ({ id: l.id, name: l.info?.level ?? l.id, price: l.price, quantity: l.quantity })),
+    items: ga4Items(
+      lines.map((l) => ({ id: l.id, name: l.info?.level ?? l.id, quantity: l.quantity, total: l.total })),
+      new Map((held?.promo_redemption_lines ?? []).map((d) => [d.class_id, d.discount_amount])),
+    ),
     festivalName: lines[0]?.info?.intakes?.name ?? null,
     eventSlug: lines[0]?.info?.intakes?.slug ?? null,
   };
