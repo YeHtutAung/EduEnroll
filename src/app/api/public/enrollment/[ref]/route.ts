@@ -17,6 +17,7 @@ import {
 import { summarisePartialPayment } from "@/server/payments/partialPayment";
 import { repairInterruptedFulfilment } from "@/server/payments/repairFulfilment";
 import { ORDER_PRICE_COLUMNS, orderAmounts, type OrderPriceRow } from "@/server/payments/orderAmounts";
+import { promoAvailable } from "@/server/promo/promoAvailable";
 
 // "Not found" and "the query failed" are different answers, and only the first
 // is an enumeration signal.
@@ -80,7 +81,7 @@ export async function GET(
   const { data: enrollment, error } = (await supabase
     .from("enrollments")
     .select(`
-      id, enrollment_ref, status, student_name_en, email,
+      id, enrollment_ref, status, student_name_en, email, enrolled_at,
       enrollment_items(class_id, quantity, fee_amount, classes(level, pack_size, intakes(id, name, slug))),
       class_id,
       classes(level, fee_amount, pack_size, intakes(id, name, slug)),
@@ -299,6 +300,17 @@ export async function GET(
       admissionCount(items),
     ) }, orderPayment);
 
+  const showPromoBox = await promoAvailable(supabase, {
+    tenantId,
+    status: enrollment.status,
+    enrolledAt: enrollment.enrolled_at,
+    paymentStarted: amounts.locked || (payments?.length ?? 0) > 0,
+    intakeIds: [
+      enrollment.classes?.intakes?.id,
+      ...(enrollment.enrollment_items ?? []).map((i) => i.classes?.intakes?.id),
+    ],
+  });
+
   return NextResponse.json({
     enrollment_ref: enrollment.enrollment_ref,
     status: enrollment.status,
@@ -311,6 +323,7 @@ export async function GET(
     discount_amount: amounts.discount,
     promo_code: amounts.promoCode,
     price_locked: amounts.locked,
+    promo_available: showPromoBox,
     platform_fee: amounts.platformFee,
     // The amount actually charged where one exists, so a later settings change
     // cannot alter what a completed order reports.
@@ -554,6 +567,7 @@ interface EnrollmentRow extends OrderPriceRow {
   status: string;
   student_name_en: string | null;
   email: string | null;
+  enrolled_at?: string | null;
   quantity: number | null;
   class_id: string | null;
   enrollment_items: { class_id: string; quantity: number; fee_amount: number; classes: { level: string; pack_size: number | null; intakes: { id: string; name: string; slug: string } | null } | null }[] | null;

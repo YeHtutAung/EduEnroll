@@ -18,8 +18,9 @@ import {
   resolveProtectedGate,
   type GateState,
 } from "@/lib/enrollment/protectedGate";
-import { changedAmounts, type ChangedAmounts } from "@/lib/payments/amountChanged";
+import { changedAmounts } from "@/lib/payments/amountChanged";
 import DiscountRow from "@/components/payments/DiscountRow";
+import PromoCodeBox from "@/components/payments/PromoCodeBox";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -28,6 +29,8 @@ interface EnrollmentSummary {
   status: string;
   discount_amount: number;
   promo_code: string | null;
+  promo_available?: boolean;
+  price_locked?: boolean;
   platform_fee: number;
   total_amount: number;
   items: { class_id: string | null; level: string; quantity: number; fee_amount: number; pack_size?: number }[];
@@ -289,8 +292,9 @@ function CheckoutForm() {
   const ref = searchParams.get("ref") ?? "";
 
   const [summary, setSummary] = useState<EnrollmentSummary | null>(null);
-  // Kept apart from `summary`: replacing that would reload the form and clear it.
-  const [newAmounts, setNewAmounts] = useState<ChangedAmounts | null>(null);
+  // The order as last read, once its price has changed. Kept apart from
+  // `summary`: replacing that would reload the form and clear it.
+  const [latest, setLatest] = useState<EnrollmentSummary | null>(null);
   const [fields, setFields] = useState<FormField[]>([]);
   const [loadError, setLoadError] = useState<string | null>(null);
 
@@ -320,6 +324,12 @@ function CheckoutForm() {
       .then((d: EnrollmentSummary) => setSummary(d))
       .catch((e: Error) => setLoadError(e.message));
   }, [ref]);
+
+  async function reloadPrice() {
+    const res = await fetch(`/api/public/enrollment/${ref}`);
+    if (!res.ok) throw new Error("Order could not be read.");
+    setLatest((await res.json()) as EnrollmentSummary);
+  }
 
   useEffect(() => {
     if (!summary) return;
@@ -486,13 +496,21 @@ function CheckoutForm() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           enrollmentRef: ref,
-          expected_total: newAmounts?.amount_due ?? summary?.total_amount,
+          expected_total: (latest ?? summary)?.total_amount,
         }),
       });
       if (!intentRes.ok) {
         const d = await intentRes.json();
         const changed = changedAmounts(d);
-        if (changed) setNewAmounts(changed);
+        if (changed) {
+          // The new total at once, then the rest of the order.
+          const { discount_amount, platform_fee, amount_due: total_amount } = changed;
+          setLatest((prev) => {
+            const before = prev ?? summary;
+            return before && { ...before, discount_amount, platform_fee, total_amount };
+          });
+          await reloadPrice().catch(() => {});
+        }
         throw new Error(d.message ?? "Payment setup failed. Please try again.");
       }
       const intentData = await intentRes.json();
@@ -560,36 +578,47 @@ function CheckoutForm() {
     );
   }
 
-  const amounts = newAmounts ?? summary;
+  const order = latest ?? summary;
 
   return (
     <TrustedOfficialShell orgName={summary.event_name} logoUrl={summary.logo_url} brandColor={summary.brand_color} step={1}>
       {/* Order summary card */}
       <div className="rounded-[10px] p-4 mb-5" style={{ background: "#fbf8ee", border: "1px solid rgba(212,175,90,.33)" }}>
-        {summary.items.map((item, i) => (
+        {order.items.map((item, i) => (
           <div key={i} className="flex justify-between text-[12.5px] font-bold" style={{ color: "#0f1f42" }}>
             <span>{item.quantity} × {item.level}</span>
             <span>{(item.fee_amount * item.quantity).toLocaleString()}</span>
           </div>
         ))}
         <DiscountRow
-          amount={amounts.discount_amount}
-          code={summary.promo_code}
+          amount={order.discount_amount}
+          code={order.promo_code}
           className="mt-1 flex justify-between text-[11.5px] text-gray-500"
         />
-        {amounts.platform_fee > 0 && (
+        {order.platform_fee > 0 && (
           <div className="mt-1 flex justify-between text-[11.5px] text-gray-500">
             <span>Online Platform Fee / <span className="font-myanmar">အွန်လိုင်း ဝန်ဆောင်ခ</span></span>
-            <span>{amounts.platform_fee.toLocaleString()}</span>
+            <span>{order.platform_fee.toLocaleString()}</span>
           </div>
         )}
-        {(newAmounts || amounts.discount_amount > 0 || amounts.platform_fee > 0) && (
+        {(latest || order.discount_amount > 0 || order.platform_fee > 0) && (
           <div className="mt-1 flex justify-between text-[12.5px] font-bold" style={{ color: "#0f1f42" }}>
             <span>Total</span>
-            <span>{amounts.total_amount.toLocaleString()}</span>
+            <span>{order.total_amount.toLocaleString()}</span>
           </div>
         )}
         <p className="text-[10px] mt-1" style={{ color: "#9a9484" }}>{summary.event_name}</p>
+        <PromoCodeBox
+          orderRef={ref}
+          available={order.promo_available}
+          code={order.promo_code}
+          locked={order.price_locked || order.status !== "pending_payment"}
+          disabled={submitting}
+          onChanged={() => {
+            setFormError(null); // it may have asked for the code again
+            return reloadPrice();
+          }}
+        />
       </div>
 
       {/* Attendee details form */}
