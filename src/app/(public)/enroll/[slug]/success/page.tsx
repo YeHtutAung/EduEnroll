@@ -5,6 +5,7 @@ import { Suspense, useEffect, useState } from "react";
 import { useParams, useSearchParams } from "next/navigation";
 import { formatCurrencySimple, formatAmount } from "@/lib/utils";
 import type { ClassStatus } from "@/types/database";
+import DiscountRow from "@/components/payments/DiscountRow";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -14,6 +15,8 @@ interface EnrollmentInfo {
   student_name_mm: string | null;
   class_level: string | null;
   fee_amount: number | null;
+  discount_amount?: number;
+  promo_code?: string | null;
   fee_formatted: string | null;
   status: string;
   status_label_en: string;
@@ -237,8 +240,10 @@ function SuccessPage() {
     );
   }
 
-  const feeEn = enrollment.fee_amount != null ? formatCurrencySimple(enrollment.fee_amount, currency) : null;
-  const feeMm = enrollment.fee_amount != null && currency === "MMK" ? formatAmount(enrollment.fee_amount) : null;
+  // What the buyer is told to transfer, so it is after any promo discount.
+  const net = enrollment.fee_amount != null ? enrollment.fee_amount - (enrollment.discount_amount ?? 0) : null;
+  const feeEn = net != null ? formatCurrencySimple(net, currency) : null;
+  const feeMm = net != null && currency === "MMK" ? formatAmount(net) : null;
 
   return (
     <div className="mx-auto max-w-lg">
@@ -308,6 +313,12 @@ function SuccessPage() {
             {feeMm && orgType !== "event" && (
               <p className="font-myanmar text-sm text-gray-500">{feeMm} ကျပ်</p>
             )}
+            <DiscountRow
+              amount={enrollment.discount_amount}
+              code={enrollment.promo_code}
+              currency={currency}
+              className="flex gap-2 text-sm text-gray-500"
+            />
           </div>
         </div>
       </div>

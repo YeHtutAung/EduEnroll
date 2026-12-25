@@ -4,6 +4,7 @@ import { tenantLinkOrigin } from "@/lib/origin";
 import paypay from "@/lib/paypay";
 import { dispatchPaymentApproved } from "@/server/notifications/dispatchPaymentApproved";
 import { resolveEmailFromFormData, resolvePhoneFromFormData } from "@/lib/utils";
+import { loadTicketAmounts } from "@/server/payments/orderPrice";
 
 // ─── GET /api/public/payments/paypay/status?ref=PY-xxx ──────────────────────
 // Polls PayPay API and updates local payment record.
@@ -129,7 +130,8 @@ export async function GET(request: NextRequest) {
             // The payer was charged the fee-inclusive amount recorded on the
             // payment row, so the notification quotes that rather than
             // re-summing the tickets, which would understate what they paid.
-              const total = payment.amount ?? items.reduce((s, i) => s + i.fee_amount * i.quantity, 0);
+              const subtotal = items.reduce((s, i) => s + i.fee_amount * i.quantity, 0);
+              const total = payment.amount ?? (await loadTicketAmounts(supabase, payment.enrollment_id, subtotal)).netTickets;
               feeFormatted = `${String(total).replace(/\B(?=(\d{3})+(?!\d))/g, ",")} ${tenantCurrency}`;
             }
           } else {
@@ -140,7 +142,8 @@ export async function GET(request: NextRequest) {
               .single()) as { data: { level: string; fee_amount: number } | null; error: unknown };
             if (cls) {
               classLevel = cls.level;
-              const total = cls.fee_amount * (enrollment.quantity ?? 1);
+              const subtotal = cls.fee_amount * (enrollment.quantity ?? 1);
+              const total = (await loadTicketAmounts(supabase, payment.enrollment_id, subtotal)).netTickets;
               feeFormatted = `${String(total).replace(/\B(?=(\d{3})+(?!\d))/g, ",")} ${tenantCurrency}`;
             }
           }

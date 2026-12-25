@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { NextRequest } from "next/server";
+import { withOrderPrice } from "../helpers/orderPrice";
 
 // Machine callbacks must never follow the inbound Host. On a tenant custom
 // domain that would aim settlement at a domain the client controls and could
@@ -11,7 +12,7 @@ import { NextRequest } from "next/server";
 
 const mockAdminFrom = vi.fn();
 vi.mock("@/lib/supabase/admin", () => ({
-  createAdminClient: () => ({ from: mockAdminFrom }),
+  createAdminClient: () => ({ from: mockAdminFrom, rpc: withOrderPrice() }),
 }));
 
 // Both routes call resolveTenantId() FIRST, before reading the body. Unmocked it

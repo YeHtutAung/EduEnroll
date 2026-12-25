@@ -282,6 +282,40 @@ describe("GA4 purchase", () => {
     ]);
   });
 
+  it("takes a promo discount off the tickets, so they add up to the value", async () => {
+    db.conversion_events = [queueRow("ga4", { value: 144000, currency: "MMK" })];
+    db.enrollments[0].promo_redemptions = {
+      ticket_subtotal: 160000,
+      promo_redemption_lines: [{ class_id: "class-1", discount_amount: 16000 }],
+    };
+    await sendPendingConversions(ENROLLMENT);
+
+    expect(ga4Body().events[0].params).toMatchObject({
+      value: 144000,
+      items: [{ item_id: "class-1", item_name: "All Day", price: 72000, quantity: 2 }],
+    });
+  });
+
+  it("uses a single-ticket order's saved price after the ticket price changes", async () => {
+    db.enrollment_items = [];
+    Object.assign(db.enrollments[0], { class_id: "class-9", quantity: 3, locked_ticket_subtotal: 135000 });
+    db.classes = [{ id: "class-9", level: "Day 1", fee_amount: 60000, intakes: null }];
+    await sendPendingConversions(ENROLLMENT);
+
+    expect(ga4Body().events[0].params.items).toEqual([
+      { item_id: "class-9", item_name: "Day 1", price: 45000, quantity: 3 },
+    ]);
+  });
+
+  it("leaves the row pending, unclaimed, when the discount can't be read", async () => {
+    let reads = 0;
+    fail = (table) => (table === "enrollments" && ++reads === 2 ? { code: "XX000", message: "down" } : undefined);
+    await sendPendingConversions(ENROLLMENT);
+
+    expect(ga4Call()).toBeUndefined();
+    expect(ga4Row()).toMatchObject({ status: "pending", attempts: 0 });
+  });
+
   it("still sends when the buyer has no ad data, using the fallback ID", async () => {
     db.enrollment_ad_context = [];
     await sendPendingConversions(ENROLLMENT);

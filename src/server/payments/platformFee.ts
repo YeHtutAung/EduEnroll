@@ -44,8 +44,10 @@ export function admissionCount(items: OrderItem[]): number {
 }
 
 export type OrderTotal = {
-  /** Tickets alone. */
+  /** Tickets alone, before any discount. */
   ticketSubtotal: number;
+  /** The promo discount, already taken off `total`. */
+  discount: number;
   /** The platform fee, already included in `total`. */
   platformFee: number;
   /** What the payer is asked for, and what the gateway is sent. */
@@ -91,11 +93,14 @@ export function computePlatformFee(
  *
  * `alreadyPaid` covers the partial-payment top-up: the fee was charged on the
  * first payment, so the remainder must not carry it a second time.
+ *
+ * `discount` never changes the fee: that is charged for the tickets sold.
  */
 export function computeOrderTotal(
   items: OrderItem[],
   tenant: PlatformFeeConfig,
   alreadyPaid = 0,
+  discount = 0,
 ): OrderTotal {
   const ticketSubtotal = items.reduce(
     (sum, item) => sum + item.fee_amount * item.quantity,
@@ -108,15 +113,16 @@ export function computeOrderTotal(
 
   return {
     ticketSubtotal,
+    discount,
     platformFee,
     ticketCount,
-    total: ticketSubtotal + platformFee - alreadyPaid,
+    total: ticketSubtotal - discount + platformFee - alreadyPaid,
   };
 }
 
 // ─── Resolving an order total from an enrollment ────────────────────────────
 
-type EnrollmentLike = {
+export type EnrollmentLike = {
   tenant_id: string;
   quantity?: number | null;
   classes?: { id?: string; fee_amount: number } | null;
@@ -142,6 +148,7 @@ export async function attachPackSizes<T extends OrderItem & { class_id?: string 
   supabase: FeeQueryClient,
   items: T[],
   tenant: PlatformFeeConfig & { platform_fee_mode?: string | null },
+  onUnread?: () => void,
 ): Promise<T[]> {
   if (tenant.platform_fee_mode !== "per_ticket") return items;
   const ids = Array.from(new Set(items.map((i) => i.class_id).filter((id): id is string => !!id)));
@@ -158,6 +165,7 @@ export async function attachPackSizes<T extends OrderItem & { class_id?: string 
     return items.map((i) => (i.class_id ? { ...i, pack_size: sizes.get(i.class_id) ?? 1 } : i));
   } catch (err) {
     console.error("[platform-fee] pack_size lookup failed; counting one ticket per unit:", err);
+    onUnread?.();
     return items;
   }
 }
@@ -175,7 +183,7 @@ type FeeQueryClient = { from: (table: string) => unknown };
 type TenantQuery = {
   select: (cols: string) => {
     eq: (col: string, val: string) => {
-      maybeSingle: () => PromiseLike<{ data: unknown }>;
+      maybeSingle: () => PromiseLike<{ data: unknown; error?: unknown }>;
     };
   };
 };
@@ -188,12 +196,15 @@ type TenantQuery = {
  * here is what keeps a fee from being silently omitted by whichever route the
  * tenant happens to use — an omission that surfaces as amount_mismatch after
  * the payer has been charged.
+ *
+ * `feeReadable` is false when the fee settings or pack sizes could not be
+ * read, so `platformFee` is a fallback. A price must not be SAVED from one.
  */
 export async function resolveOrderTotal(
   supabase: FeeQueryClient,
   enrollment: EnrollmentLike,
-  alreadyPaid = 0,
-): Promise<OrderTotal> {
+  opts: { discount?: number; /** Already read by the caller. */ tenant?: PlatformFeeConfig } = {},
+): Promise<OrderTotal & { feeReadable: boolean }> {
   const items: (OrderItem & { class_id?: string })[] =
     enrollment.enrollment_items && enrollment.enrollment_items.length > 0
       ? enrollment.enrollment_items.map((i) => ({
@@ -212,18 +223,22 @@ export async function resolveOrderTotal(
   // A tenant row that cannot be read must not invent a fee: charging one we
   // are unsure of is worse than charging none, and the failure would only be
   // visible as amount_mismatch after the payer had been debited.
-  let config: PlatformFeeConfig = {};
-  try {
-    const { data } = await (supabase.from("tenants") as TenantQuery)
+  let config: PlatformFeeConfig = opts.tenant ?? {};
+  let feeReadable = true;
+  if (!opts.tenant) try {
+    const { data, error } = await (supabase.from("tenants") as TenantQuery)
       .select("payment_mode, platform_fee_mode, platform_fee_amount")
       .eq("id", enrollment.tenant_id)
       .maybeSingle();
-    if (data) config = data as PlatformFeeConfig;
+    if (error || !data) throw error ?? new Error("no tenant row");
+    config = data as PlatformFeeConfig;
   } catch (err) {
+    feeReadable = false;
     console.error("[platform-fee] tenant lookup failed; charging no fee:", err);
   }
 
-  return computeOrderTotal(await attachPackSizes(supabase, items, config), config, alreadyPaid);
+  const sized = await attachPackSizes(supabase, items, config, () => { feeReadable = false; });
+  return { ...computeOrderTotal(sized, config, 0, opts.discount ?? 0), feeReadable };
 }
 
 // ─── What a completed order reports ─────────────────────────────────────────
@@ -243,10 +258,12 @@ export function displayTotals(
   ticketSubtotal: number,
   orderPayment: OrderPaymentRow | null,
   feeIfUnpaid: number,
+  discount = 0,
 ): { platformFee: number; total: number } {
   const chargedAmount = orderPayment?.amount ?? null;
+  const netTickets = ticketSubtotal - discount;
 
-  // An order total can never be less than the tickets it contains. A smaller
+  // An order total can never be less than its tickets after the discount. A smaller
   // figure is a REMAINDER, not a total — a partial-payment top-up row, whose
   // amount is the balance left over and whose platform_fee is 0 because the fee
   // stayed on the row that quoted the order.
@@ -257,10 +274,10 @@ export function displayTotals(
   // the top-up. Reporting its amount would tell a customer their 1,000 order
   // cost 600. Rejecting anything below the subtotal makes the answer
   // independent of which row is found, and of the order rows come back in.
-  const isOrderTotal = chargedAmount !== null && chargedAmount >= ticketSubtotal;
+  const isOrderTotal = chargedAmount !== null && chargedAmount >= netTickets;
 
   if (!isOrderTotal) {
-    return { platformFee: feeIfUnpaid, total: ticketSubtotal + feeIfUnpaid };
+    return { platformFee: feeIfUnpaid, total: netTickets + feeIfUnpaid };
   }
 
   const recorded = Math.max(0, Math.trunc(orderPayment?.platform_fee ?? 0));
@@ -270,7 +287,7 @@ export function displayTotals(
   // displayed lines summing to the total instead of overstating the tickets.
   // It cannot misfire on a genuinely fee-free row: there the difference is 0.
   return {
-    platformFee: recorded > 0 ? recorded : chargedAmount - ticketSubtotal,
+    platformFee: recorded > 0 ? recorded : chargedAmount - netTickets,
     total: chargedAmount,
   };
 }

@@ -3,11 +3,12 @@ import { runnerRows } from "@/lib/enrollment/attendees";
 import { requireAuth, notFound } from "@/lib/api";
 import { createAdminClient } from "@/lib/supabase/admin";
 import type { Enrollment, Class, Intake, Payment } from "@/types/database";
+import { orderAmounts, type OrderPriceRow } from "@/server/payments/orderAmounts";
 
 const SIGNED_URL_EXPIRES_IN = 3600; // 1 hour
 const PROOF_BUCKET = "payment-proofs";
 
-type EnrollmentJoined = Enrollment & {
+type EnrollmentJoined = Enrollment & OrderPriceRow & {
   classes:
     | (Pick<Class, "level" | "fee_amount"> & {
         intakes: Pick<Intake, "name"> | null;
@@ -38,7 +39,8 @@ export async function GET(
         level,
         fee_amount,
         intakes ( name )
-      )
+      ),
+      promo_redemptions ( code, discount_amount )
     `,
     )
     .eq("id", params.id)
@@ -135,6 +137,8 @@ export async function GET(
     ? row.classes.fee_amount * (row.quantity ?? 1)
     : null);
 
+  const amounts = orderAmounts(row, { ticketSubtotal: feeAmount ?? 0, feeIfUnpaid: 0 });
+
   return NextResponse.json({
     enrollment_id:   row.id,
     enrollment_ref:  row.enrollment_ref,
@@ -154,7 +158,11 @@ export async function GET(
     collected_by_name: row.collected_by_name ?? null,
     class_level:     classLevel,
     intake_name:     intakeName,
-    fee_amount:         feeAmount,
+    // Tickets after any promo discount.
+    fee_amount:         feeAmount === null ? null : amounts.netTickets,
+    ticket_subtotal:    feeAmount === null ? null : amounts.ticketSubtotal,
+    discount_amount:    amounts.discount,
+    promo_code:         amounts.promoCode,
     items:           cartItems,
     runners:         runnerRows(
       (row as unknown as Record<string, unknown>).attendees,

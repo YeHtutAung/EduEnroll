@@ -5,6 +5,7 @@ import { useParams, useSearchParams } from "next/navigation";
 import { formatCurrencySimple, formatAmount } from "@/lib/utils";
 import type { StatusPageCopy } from "@/lib/enrollment/statusPageCopy";
 import type { EnrollmentStatus, PaymentStatus } from "@/types/database";
+import DiscountRow from "@/components/payments/DiscountRow";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -15,6 +16,8 @@ export interface StatusInfo {
   class_level: string | null;
   fee_amount: number | null;
   fee_formatted: string | null;
+  discount_amount?: number;
+  promo_code?: string | null;
   currency: string;
   status: EnrollmentStatus;
   status_label_en: string;
@@ -379,6 +382,7 @@ export function StatusResult({
               <span className="font-myanmar font-semibold text-gray-700">{feeMm} ကျပ်</span>
             </div>
           )}
+          <DiscountRow amount={data.discount_amount} code={data.promo_code} currency={currency} />
         </div>
       </div>
 

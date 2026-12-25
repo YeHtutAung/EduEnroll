@@ -14,6 +14,7 @@ import {
 import { loadEventEmailTerms } from "@/server/notifications/eventEmailTerms";
 import { loadEventEmailImages } from "@/server/notifications/eventEmailImages";
 import { loadPartialPayment } from "@/server/payments/partialPayment";
+import { loadTicketAmounts } from "@/server/payments/orderPrice";
 
 /**
  * Best-effort customer notifications for the single settlement-transition
@@ -55,7 +56,7 @@ export async function notifyEnrollmentConfirmed(enrollmentId: string): Promise<v
   const enrollEmail = enrollment.email || resolveEmailFromFormData(enrollment.form_data);
 
   let classLevel = "Class";
-  let feeFormatted: string | undefined;
+  let liveSubtotal: number | null = null;
   let ticketCount: number | undefined;
   const isCart = enrollment.class_id === null;
 
@@ -74,8 +75,7 @@ export async function notifyEnrollmentConfirmed(enrollmentId: string): Promise<v
           i.quantity > 1 ? `${i.classes?.level ?? "?"} x${i.quantity}` : (i.classes?.level ?? "?"),
         )
         .join(", ");
-      const total = items.reduce((sum, item) => sum + item.fee_amount * item.quantity, 0);
-      feeFormatted = String(total).replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+      liveSubtotal = items.reduce((sum, item) => sum + item.fee_amount * item.quantity, 0);
       ticketCount = items.reduce((sum, item) => sum + item.quantity, 0);
     }
   } else {
@@ -90,8 +90,7 @@ export async function notifyEnrollmentConfirmed(enrollmentId: string): Promise<v
     if (classError) console.error("[payment-notify] class lookup failed:", classError.message);
     if (cls) {
       classLevel = cls.level;
-      const total = cls.fee_amount * (enrollment.quantity ?? 1);
-      feeFormatted = String(total).replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+      liveSubtotal = cls.fee_amount * (enrollment.quantity ?? 1);
       ticketCount = enrollment.quantity ?? 1;
     }
   }
@@ -112,7 +111,10 @@ export async function notifyEnrollmentConfirmed(enrollmentId: string): Promise<v
     error: { message?: string } | null;
   };
   if (tenantError) console.error("[payment-notify] tenant lookup failed:", tenantError.message);
-  if (feeFormatted && tenantInfo?.currency) feeFormatted = `${feeFormatted} ${tenantInfo.currency}`;
+  const money = (amount: number) =>
+    `${String(amount).replace(/\B(?=(\d{3})+(?!\d))/g, ",")}${tenantInfo?.currency ? ` ${tenantInfo.currency}` : ""}`;
+  const amounts = liveSubtotal === null ? null : await loadTicketAmounts(supabase, enrollmentId, liveSubtotal);
+  const feeFormatted = amounts ? money(amounts.netTickets) : undefined;
 
   // Student links must be on the tenant's host so the public status API can
   // resolve the school. The platform root (including www.kuunyi.com) has no
@@ -138,6 +140,7 @@ export async function notifyEnrollmentConfirmed(enrollmentId: string): Promise<v
 
   if (enrollEmail) {
     let ticketSubtotalFormatted: string | undefined;
+    let discountFormatted: string | undefined;
     let platformFeeFormatted: string | undefined;
     let totalPaidFormatted: string | undefined;
 
@@ -161,7 +164,7 @@ export async function notifyEnrollmentConfirmed(enrollmentId: string): Promise<v
 
       if (paymentError) {
         console.error("[payment-notify] settled payment lookup failed:", paymentError.message);
-      } else if (payment && payment.amount != null && payment.platform_fee != null && feeFormatted) {
+      } else if (payment && payment.amount != null && payment.platform_fee != null && amounts) {
         const currency = tenantInfo?.currency ?? "MMK";
         // A settled top-up holds only the remainder and records no fee, so the
         // row that recorded the part-payment speaks for the order instead.
@@ -169,7 +172,8 @@ export async function notifyEnrollmentConfirmed(enrollmentId: string): Promise<v
         const isTopUp = partial?.orderTotal != null && payment.amount < partial.orderTotal;
         const totalPaid = isTopUp ? partial.orderTotal! : payment.amount;
         const platformFee = isTopUp ? partial.orderFee ?? 0 : payment.platform_fee;
-        ticketSubtotalFormatted = feeFormatted;
+        ticketSubtotalFormatted = money(amounts.ticketSubtotal);
+        if (amounts.discount > 0) discountFormatted = `-${money(amounts.discount)}`;
         platformFeeFormatted = platformFee > 0
           ? `${String(platformFee).replace(/\B(?=(\d{3})+(?!\d))/g, ",")} ${currency}`
           : "No fee";
@@ -192,6 +196,8 @@ export async function notifyEnrollmentConfirmed(enrollmentId: string): Promise<v
       statusUrl,
       feeFormatted,
       ticketSubtotalFormatted,
+      discountFormatted,
+      promoCode: amounts?.promoCode,
       platformFeeFormatted,
       totalPaidFormatted,
       ticketCount,

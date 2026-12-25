@@ -12,7 +12,7 @@ import {
   finalizeStripeAttempt,
 } from "@/server/payments/stripeAttempt";
 import { settlePaidPayment } from "@/server/payments/settlePaidPayment";
-import { resolveOrderTotal } from "@/server/payments/platformFee";
+import { priceForPayment, readExpectedTotal } from "@/server/payments/orderPrice";
 
 // ─── POST /api/public/payments/stripe/intent ─────────────────────────────────
 // Direct-PaymentIntent creation (Plan v18 §3). Idempotent via predecessor-
@@ -29,7 +29,7 @@ export async function POST(request: NextRequest) {
   const tenantId = await resolveTenantId();
   if (tenantId instanceof NextResponse) return tenantId;
 
-  let body: { enrollmentRef?: string };
+  let body: { enrollmentRef?: string; expected_total?: unknown };
   try {
     body = await request.json();
   } catch {
@@ -40,6 +40,9 @@ export async function POST(request: NextRequest) {
   if (!enrollmentRef || typeof enrollmentRef !== "string") {
     return NextResponse.json({ error: "Bad Request", message: "enrollmentRef is required." }, { status: 400 });
   }
+  const expectedTotal = readExpectedTotal(body.expected_total);
+  if (expectedTotal instanceof NextResponse) return expectedTotal;
+
   const ref = enrollmentRef.trim();
 
   // ── Launch gate — BEFORE any lookup or Stripe call ──────────────────────
@@ -100,22 +103,11 @@ export async function POST(request: NextRequest) {
   }
 
   // ── Amount: whole major units, converted by the ONE helper ───────────────
-  let totalMajor: number;
-  if (enrollment.enrollment_items && enrollment.enrollment_items.length > 0) {
-    totalMajor = enrollment.enrollment_items.reduce((s, i) => s + i.fee_amount * i.quantity, 0);
-  } else if (enrollment.classes) {
-    totalMajor = enrollment.classes.fee_amount * (enrollment.quantity ?? 1);
-  } else {
-    return NextResponse.json(
-      { error: "Internal Server Error", message: "Class data not found." },
-      { status: 500 },
-    );
-  }
-
-  // platform_fee_amount is in whole major units, the same unit as totalMajor,
-  // so it is added before the minor-unit conversion rather than after.
-  const { platformFee } = await resolveOrderTotal(supabase, enrollment);
-  totalMajor += platformFee;
+  // Saved on the order before Stripe is called, so a retry, a replacement
+  // attempt or another method can never ask for a different amount.
+  const price = await priceForPayment(supabase, enrollment, { expectedTotal });
+  if (price instanceof NextResponse) return price;
+  const { charge: totalMajor, recordedFee } = price;
   let amountMinor: number;
   try {
     amountMinor = toMinorUnits(totalMajor, currency);
@@ -260,7 +252,7 @@ export async function POST(request: NextRequest) {
       sessionId: null,
       amountMajor: totalMajor,
       amountMinor,
-      platformFee,
+      platformFee: recordedFee,
       currency,
       predecessorId: ctx.predecessorId,
       source,

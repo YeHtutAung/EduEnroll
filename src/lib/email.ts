@@ -403,6 +403,9 @@ export function enrollmentApprovedEmail(params: {
   statusUrl: string;
   feeFormatted?: string;
   ticketSubtotalFormatted?: string;
+  /** Already carries its minus sign. Unset when the order had no promo code. */
+  discountFormatted?: string;
+  promoCode?: string | null;
   platformFeeFormatted?: string;
   totalPaidFormatted?: string;
   ticketCount?: number;
@@ -436,6 +439,8 @@ export function enrollmentApprovedEmail(params: {
     myTicketsUrl,
     feeFormatted,
     ticketSubtotalFormatted,
+    discountFormatted,
+    promoCode,
     platformFeeFormatted,
     totalPaidFormatted,
     ticketCount,
@@ -476,12 +481,20 @@ export function enrollmentApprovedEmail(params: {
       </div>`
     : "";
 
+  const discountRow = discountFormatted
+    ? `
+        <div style="display: flex; justify-content: space-between; padding: 8px 0; border-bottom: 1px solid #f3f4f6; font-size: 14px;">
+          <span style="color: #6b7280; min-width: 100px;">Promo discount${promoCode ? ` (${promoCode})` : ""}<br /><span style="font-family: 'Noto Sans Myanmar', sans-serif; font-size: 12px; color: #9ca3af;">ပရိုမို လျှော့ဈေး</span></span>
+          <span style="font-weight: 600; color: #1a6b3c; text-align: right;">${discountFormatted}</span>
+        </div>`
+    : "";
+
   const paymentRows = ticketSubtotalFormatted && platformFeeFormatted && totalPaidFormatted
     ? `
         <div style="display: flex; justify-content: space-between; padding: 8px 0; border-bottom: 1px solid #f3f4f6; font-size: 14px;">
           <span style="color: #6b7280; min-width: 100px;">${l.ticketSubtotalLabel}${ticketCount != null ? ` (${ticketCount})` : ""}<br /><span style="font-family: 'Noto Sans Myanmar', sans-serif; font-size: 12px; color: #9ca3af;">${l.ticketSubtotalLabelMm}</span></span>
           <span style="font-weight: 600; color: #1f2937; text-align: right;">${ticketSubtotalFormatted}</span>
-        </div>
+        </div>${discountRow}
         <div style="display: flex; justify-content: space-between; padding: 8px 0; border-bottom: 1px solid #f3f4f6; font-size: 14px;">
           <span style="color: #6b7280; min-width: 100px;">${l.platformFeeLabel}<br /><span style="font-family: 'Noto Sans Myanmar', sans-serif; font-size: 12px; color: #9ca3af;">${l.platformFeeLabelMm}</span></span>
           <span style="font-weight: 600; color: #1f2937; text-align: right;">${platformFeeFormatted}</span>

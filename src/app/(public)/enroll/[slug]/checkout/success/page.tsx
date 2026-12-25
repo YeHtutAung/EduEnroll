@@ -17,6 +17,7 @@ import { buildTicketPdf } from "@/lib/tickets/render/ticketPdf";
 import type { TicketRenderContext } from "@/lib/tickets/render/types";
 import OpenMyTickets from "@/components/enroll/OpenMyTickets";
 import { accountTicketCountOf } from "@/lib/tickets/accountTickets";
+import DiscountRow from "@/components/payments/DiscountRow";
 
 interface TicketData {
   jti: string;
@@ -35,6 +36,8 @@ interface EnrollmentData {
   student_name_en: string;
   total_amount: number;
   ticket_subtotal?: number;
+  discount_amount?: number;
+  promo_code?: string | null;
   platform_fee?: number;
   items: { level: string; quantity: number; fee_amount: number }[];
   event_name: string;
@@ -428,6 +431,11 @@ function SuccessContent() {
         className="rounded-[9px] p-4 mb-5"
         style={{ background: "#ffffff", border: "1px solid #e3e0d6" }}
       >
+        <DiscountRow
+          amount={data.discount_amount}
+          code={data.promo_code}
+          className="mb-2 flex justify-between text-[12px] text-gray-500"
+        />
         <div className="flex justify-between text-[12px] mb-2">
           <span style={{ color: "#8b8f9a" }}>Amount paid</span>
           <span className="font-bold" style={{ color: "#0f1f42" }}>
@@ -601,6 +609,21 @@ function SuccessContent() {
                   </div>
                 </div>
 
+                {(data.discount_amount ?? 0) > 0 && (
+                  <div
+                    style={{
+                      display: "flex",
+                      justifyContent: "space-between",
+                      alignItems: "center",
+                      padding: "0 14px 8px",
+                      fontSize: "12.5px",
+                      color: "#6b7280",
+                    }}
+                  >
+                    <span>Promo discount{data.promo_code ? ` (${data.promo_code})` : ""}</span>
+                    <span style={{ color: "#1a6b3c" }}>-{(data.discount_amount ?? 0).toLocaleString()}</span>
+                  </div>
+                )}
                 {(data.platform_fee ?? 0) > 0 && (
                   <div
                     style={{

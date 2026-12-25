@@ -12,11 +12,12 @@ import { clientIpFrom, publicEnrollmentLookupLimiter } from "@/lib/rateLimit";
 import {
   admissionCount,
   computePlatformFee,
-  displayTotals,
   selectOrderPayment,
 } from "@/server/payments/platformFee";
 import { summarisePartialPayment } from "@/server/payments/partialPayment";
 import { repairInterruptedFulfilment } from "@/server/payments/repairFulfilment";
+import { ORDER_PRICE_COLUMNS, orderAmounts, type OrderPriceRow } from "@/server/payments/orderAmounts";
+import { promoAvailable } from "@/server/promo/promoAvailable";
 
 // "Not found" and "the query failed" are different answers, and only the first
 // is an enumeration signal.
@@ -80,12 +81,13 @@ export async function GET(
   const { data: enrollment, error } = (await supabase
     .from("enrollments")
     .select(`
-      id, enrollment_ref, status, student_name_en, email,
+      id, enrollment_ref, status, student_name_en, email, enrolled_at,
       enrollment_items(class_id, quantity, fee_amount, classes(level, pack_size, intakes(id, name, slug))),
       class_id,
       classes(level, fee_amount, pack_size, intakes(id, name, slug)),
       quantity,
-      payments(stripe_payment_intent_id, status, payment_method, card_brand, card_last4, amount, platform_fee, received_amount, created_at)
+      payments(stripe_payment_intent_id, status, payment_method, card_brand, card_last4, amount, platform_fee, received_amount, created_at),
+      ${ORDER_PRICE_COLUMNS}
     `)
     .eq("enrollment_ref", params.ref.trim())
     .eq("tenant_id", tenantId)
@@ -286,10 +288,9 @@ export async function GET(
   //
   // Before payment there is no such record, and quoting the current setting is
   // correct: it is what the buyer would be charged.
-  const { platformFee, total: displayTotal } = displayTotals(
-    ticketSubtotal,
-    orderPayment,
-    computePlatformFee(
+  //
+  // An order with a saved price answers from that price instead.
+  const amounts = orderAmounts(enrollment, { ticketSubtotal, feeIfUnpaid: computePlatformFee(
       {
         payment_mode: tenant?.payment_mode,
         platform_fee_mode: tenant?.platform_fee_mode,
@@ -297,8 +298,18 @@ export async function GET(
       },
       ticketSubtotal,
       admissionCount(items),
-    ),
-  );
+    ) }, orderPayment);
+
+  const showPromoBox = await promoAvailable(supabase, {
+    tenantId,
+    status: enrollment.status,
+    enrolledAt: enrollment.enrolled_at,
+    paymentStarted: amounts.locked || (payments?.length ?? 0) > 0,
+    intakeIds: [
+      enrollment.classes?.intakes?.id,
+      ...(enrollment.enrollment_items ?? []).map((i) => i.classes?.intakes?.id),
+    ],
+  });
 
   return NextResponse.json({
     enrollment_ref: enrollment.enrollment_ref,
@@ -308,11 +319,15 @@ export async function GET(
     // Ticket subtotal and the fee, plus the combined figure the payer was
     // charged. Sent as a split so the confirmation screen can show what the
     // total is made of instead of one number the buyer cannot account for.
-    ticket_subtotal: ticketSubtotal,
-    platform_fee: platformFee,
+    ticket_subtotal: amounts.ticketSubtotal,
+    discount_amount: amounts.discount,
+    promo_code: amounts.promoCode,
+    price_locked: amounts.locked,
+    promo_available: showPromoBox,
+    platform_fee: amounts.platformFee,
     // The amount actually charged where one exists, so a later settings change
     // cannot alter what a completed order reports.
-    total_amount: displayTotal,
+    total_amount: amounts.total,
     items,
     intake_id:
       (enrollment.classes as { intakes?: { id: string } | null } | null)?.intakes?.id ??
@@ -546,12 +561,13 @@ interface TicketRow {
   attendee?: { label?: unknown } | null;
 }
 
-interface EnrollmentRow {
+interface EnrollmentRow extends OrderPriceRow {
   id: string;
   enrollment_ref: string;
   status: string;
   student_name_en: string | null;
   email: string | null;
+  enrolled_at?: string | null;
   quantity: number | null;
   class_id: string | null;
   enrollment_items: { class_id: string; quantity: number; fee_amount: number; classes: { level: string; pack_size: number | null; intakes: { id: string; name: string; slug: string } | null } | null }[] | null;

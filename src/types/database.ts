@@ -326,6 +326,12 @@ export interface Enrollment {
   telegram_link_token_expires_at: string | null;
   /** The signed-in buyer (auth.users.id) who placed the order; null for guest orders. */
   buyer_id: string | null;
+  // The price saved when payment first started. All null until then, and
+  // always null on orders placed before promo codes were turned on.
+  price_locked_at?: string | null;
+  locked_ticket_subtotal?: number | null;
+  locked_discount?: number | null;
+  locked_platform_fee?: number | null;
 }
 
 export interface Payment {

@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { NextRequest } from "next/server";
+import { withOrderPrice } from "../helpers/orderPrice";
 
 // ─── What a buyer gets when CB cannot be reached ────────────────────────────
 // The real route, client and resolver, pressed twice. Only CB's HTTP and the
@@ -113,7 +114,7 @@ const from = (table: string) => {
   }
   throw new Error(`unexpected table ${table}`);
 };
-vi.mock("@/lib/supabase/admin", () => ({ createAdminClient: () => ({ from, rpc }) }));
+vi.mock("@/lib/supabase/admin", () => ({ createAdminClient: () => ({ from, rpc: withOrderPrice(rpc) }) }));
 
 const { POST } = await import("@/app/api/public/payments/cbmmqr/route");
 const { __resetTokenCacheForTests } = await import("@/lib/cbmmqr");

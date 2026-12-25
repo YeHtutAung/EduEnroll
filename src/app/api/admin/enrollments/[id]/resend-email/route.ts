@@ -20,6 +20,7 @@ import {
 } from "@/server/tickets/eticketEmailAttachment";
 import { loadEventEmailTerms } from "@/server/notifications/eventEmailTerms";
 import { loadEventEmailImages } from "@/server/notifications/eventEmailImages";
+import { loadTicketAmounts } from "@/server/payments/orderPrice";
 
 type EnrollmentResult = { data: Enrollment | null; error: unknown };
 type PaymentResult = { data: Payment | null; error: unknown };
@@ -140,13 +141,14 @@ export async function POST(
     totalFee = (cls?.fee_amount ?? 0) * (enrollment.quantity ?? 1);
   }
 
+  const amounts = await loadTicketAmounts(admin, enrollment.id, totalFee);
+  totalFee = amounts.netTickets;
+
   const base = tenantLinkOrigin(tenantInfo?.subdomain);
   const statusUrl = `${base}/status?ref=${enrollment.enrollment_ref}`;
   const paymentUrl = `${base}/enroll/payment/${enrollment.enrollment_ref}`;
-  const feeFormatted =
-    totalFee > 0
-      ? `${String(totalFee).replace(/\B(?=(\d{3})+(?!\d))/g, ",")} MMK`
-      : undefined;
+  const money = (amount: number) => `${String(amount).replace(/\B(?=(\d{3})+(?!\d))/g, ",")} MMK`;
+  const feeFormatted = totalFee > 0 ? money(totalFee) : undefined;
 
   // ── Pick the right email template based on enrollment status ──────────────
   let emailContent: { subject: string; html: string };
@@ -169,6 +171,16 @@ export async function POST(
       classLevel,
       statusUrl,
       feeFormatted,
+      // Undiscounted orders keep the single price line this email always had.
+      ...(amounts.discount > 0
+        ? {
+            ticketSubtotalFormatted: money(amounts.ticketSubtotal),
+            discountFormatted: `-${money(amounts.discount)}`,
+            promoCode: amounts.promoCode,
+            platformFeeFormatted: amounts.platformFee > 0 ? money(amounts.platformFee) : "No fee",
+            totalPaidFormatted: money(amounts.total),
+          }
+        : {}),
       eventTerms: await loadEventEmailTerms(enrollment.id),
       runners: await loadEmailRunners(enrollment.id),
       eventImages: await loadEventEmailImages(enrollment.id),

@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { requireAuth } from "@/lib/api";
 import { createAdminClient } from "@/lib/supabase/admin";
 import type { Enrollment, Payment, Class, Intake } from "@/types/database";
+import { orderAmounts, type OrderPriceRow } from "@/server/payments/orderAmounts";
 
 const SIGNED_URL_EXPIRES_IN = 3600; // 1 hour
 const PROOF_BUCKET = "payment-proofs";
@@ -22,7 +23,11 @@ type PendingRow = {
   proof_signed_url: string | null;
   proof_signed_urls: string[];
   items: CartItem[] | null;
+  /** Tickets after any promo discount. */
   total_fee: number;
+  ticket_subtotal: number;
+  discount_amount: number;
+  promo_code: string | null;
 };
 
 // ─── GET /api/admin/payments/pending ──────────────────────────────────────────
@@ -43,7 +48,8 @@ export async function GET() {
       *,
       payments ( * ),
       classes ( level, intake_id, fee_amount, intakes ( name ) ),
-      enrollment_items ( quantity, fee_amount, classes ( level, intake_id, intakes ( name ) ) )
+      enrollment_items ( quantity, fee_amount, classes ( level, intake_id, intakes ( name ) ) ),
+      promo_redemptions ( code, discount_amount )
     `,
     )
     .eq("tenant_id", tenantId)
@@ -51,7 +57,7 @@ export async function GET() {
     .eq("status", "payment_submitted")
     .order("enrolled_at", { ascending: true }) as {
     data:
-      | (Enrollment & {
+      | (Enrollment & OrderPriceRow & {
           payments: Payment[];
           classes: (Pick<Class, "level" | "intake_id" | "fee_amount"> & { intakes: Pick<Intake, "name"> | null }) | null;
           enrollment_items: { quantity: number; fee_amount: number; classes: { level: string; intake_id: string; intakes: { name: string } | null } | null }[];
@@ -94,7 +100,7 @@ export async function GET() {
 
       // Strip the joined relation arrays before sending
       /* eslint-disable-next-line @typescript-eslint/no-unused-vars */
-      const { classes, payments: _p, enrollment_items: _ei, ...enrollment } = row;
+      const { classes, payments: _p, enrollment_items: _ei, promo_redemptions: _pr, ...enrollment } = row;
 
       // Build cart items for cart enrollments (class_id is null)
       const isCart = enrollment.class_id === null && row.enrollment_items?.length > 0;
@@ -116,9 +122,11 @@ export async function GET() {
         : (classes?.level ?? "");
 
       // Total fee: from cart items or single class
-      const totalFee = isCart
+      const ticketSubtotal = isCart
         ? (cartItems ?? []).reduce((sum, i) => sum + i.subtotal, 0)
         : (classes?.fee_amount ?? 0) * (enrollment.quantity ?? 1);
+
+      const amounts = orderAmounts(row, { ticketSubtotal, feeIfUnpaid: 0 });
 
       return {
         enrollment,
@@ -129,7 +137,10 @@ export async function GET() {
         proof_signed_url,
         proof_signed_urls,
         items: cartItems,
-        total_fee: totalFee,
+        total_fee: amounts.netTickets,
+        ticket_subtotal: amounts.ticketSubtotal,
+        discount_amount: amounts.discount,
+        promo_code: amounts.promoCode,
       };
     }),
   );

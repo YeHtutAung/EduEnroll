@@ -6,6 +6,7 @@ import { formatCurrencySimple } from "@/lib/utils";
 import MmqrCard from "@/components/payments/MmqrCard";
 import CbMmqrCard from "@/components/payments/CbMmqrCard";
 import { renderCardPng } from "@/components/payments/mmqrCardImage";
+import { changedAmounts } from "@/lib/payments/amountChanged";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -111,6 +112,8 @@ interface QRPaymentModalProps {
   receiverName: string;
   onSuccess: () => void;
   onClose: () => void;
+  /** The order's amount is no longer `amount`; the parent shows the new one. */
+  onAmountChanged?: (amountDue: number) => void;
   provider?: QRProvider;
 }
 
@@ -126,6 +129,7 @@ export default function QRPaymentModal({
   receiverName,
   onSuccess,
   onClose,
+  onAmountChanged,
   provider = "mmpay",
 }: QRPaymentModalProps) {
   const apiBase = paymentApiBase(provider);
@@ -164,6 +168,29 @@ export default function QRPaymentModal({
   useEffect(() => {
     onSuccessRef.current = onSuccess;
   }, [onSuccess]);
+
+  // Refs for the same reason: a new amount must not create an order by itself.
+  // The buyer presses Try again, and that request carries the new amount.
+  const expectedRef = useRef(amount);
+  const onAmountChangedRef = useRef(onAmountChanged);
+  useEffect(() => {
+    expectedRef.current = amount;
+    onAmountChangedRef.current = onAmountChanged;
+  }, [amount, onAmountChanged]);
+
+  const showCreateError = useCallback(
+    (body: { message?: string }) => {
+      const changed = changedAmounts(body);
+      if (changed) {
+        expectedRef.current = changed.amount_due;
+        onAmountChangedRef.current?.(changed.amount_due);
+      }
+      const message = body.message || "Failed to generate QR code.";
+      setErrorMsg(changed ? `${message} (${formatCurrencySimple(changed.amount_due, currency)})` : message);
+      setState("error");
+    },
+    [currency],
+  );
 
   // Creation must happen once per enrollment, not once per effect run. React
   // StrictMode double-invokes effects in development, which produced two
@@ -282,13 +309,11 @@ export default function QRPaymentModal({
         const res = await fetch(apiBase, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ enrollmentRef }),
+          body: JSON.stringify({ enrollmentRef, expected_total: expectedRef.current }),
         });
 
         if (!res.ok) {
-          const body = await res.json().catch(() => ({}));
-          setErrorMsg(body.message || "Failed to generate QR code.");
-          setState("error");
+          showCreateError(await res.json().catch(() => ({})));
           return;
         }
 
@@ -355,7 +380,7 @@ export default function QRPaymentModal({
     // This does not change when the effect re-runs: startPolling is already a
     // dependency and is itself a useCallback over [onSuccess, apiBase], so an
     // unstable onSuccess already re-triggered this effect through it.
-  }, [enrollmentRef, startPolling, apiBase, providerLogoUrl, provider]);
+  }, [enrollmentRef, startPolling, apiBase, providerLogoUrl, provider, showCreateError]);
 
   function handleRetry() {
     // The old poller is NOT stopped here: startPolling stops it when the new QR
@@ -377,7 +402,7 @@ export default function QRPaymentModal({
         const res = await fetch(apiBase, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ enrollmentRef }),
+          body: JSON.stringify({ enrollmentRef, expected_total: expectedRef.current }),
         });
         if (paidRef.current) return;
 
@@ -385,8 +410,7 @@ export default function QRPaymentModal({
           const body = await res.json().catch(() => ({}));
           if (paidRef.current) return;
           failRetry();
-          setErrorMsg(body.message || "Failed to generate QR code.");
-          setState("error");
+          showCreateError(body);
           return;
         }
 

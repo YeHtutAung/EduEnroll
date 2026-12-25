@@ -58,6 +58,7 @@ export default function Sidebar({ displayName, displayEmail, displayRole, school
     { href: "/admin/students",      labelEn: plural(tl.student),                   labelMm: studentMm,           emoji: "👥" },
     { href: "/admin/analytics",     labelEn: "Analytics",                          labelMm: "စာရင်းအင်း",       emoji: "📈" },
     { href: "/admin/payments",      labelEn: "Payments",                           labelMm: "ငွေပေးချေမှု",     emoji: "💳" },
+    { href: "/admin/promo-codes",   labelEn: "Promo codes",                        labelMm: "ပရိုမိုကုဒ်များ",   emoji: "🎟️" },
     { href: "/admin/announcements", labelEn: "Announcements",                      labelMm: "ကြေညာချက်",        emoji: "📢" },
     { href: "/admin/guide",         labelEn: "User Guide",                         labelMm: "လမ်းညွှန်",        emoji: "📖" },
     { href: "/admin/appearance",    labelEn: "Appearance",                         labelMm: "ပုံစံထိန်းသိမ်း",  emoji: "🎨", ownerOnly: true },

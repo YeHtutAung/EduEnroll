@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { NextRequest } from "next/server";
+import { withOrderPrice } from "../helpers/orderPrice";
 
 // Route-level wiring. redirect-allowlist.test.ts covers the decision as a pure
 // function; these prove the HANDLER consults it — that a future change cannot
@@ -8,7 +9,7 @@ import { NextRequest } from "next/server";
 
 const mockAdminFrom = vi.fn();
 vi.mock("@/lib/supabase/admin", () => ({
-  createAdminClient: () => ({ from: mockAdminFrom }),
+  createAdminClient: () => ({ from: mockAdminFrom, rpc: withOrderPrice() }),
 }));
 
 // The route calls resolveTenantId() FIRST, before reading the body. Unmocked it

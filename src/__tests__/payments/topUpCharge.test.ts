@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { NextRequest } from "next/server";
+import { lockAnswer } from "../helpers/orderPrice";
 
 // ─── What a partial-payment top-up charges ──────────────────────────────────
 //
@@ -16,6 +17,8 @@ let enrollment: Row;
 let tenant: Row;
 let history: Row[];
 const charged: number[] = [];
+let lockResult: ReturnType<typeof lockAnswer>;
+let expectedTotal: number | undefined;
 
 // Answers by table. The first awaited payments chain is the history query;
 // Stripe's attempt lookup comes after it and must find no live attempt.
@@ -45,7 +48,8 @@ function chainFor(table: string) {
 vi.mock("@/lib/supabase/admin", () => ({
   createAdminClient: () => ({
     from: chainFor,
-    rpc: vi.fn(async (_name: string, args: Row) => {
+    rpc: vi.fn(async (name: string, args: Row) => {
+      if (name === "lock_order_price") return lockResult;
       if (typeof args?.p_amount === "number") charged.push(args.p_amount);
       return { data: null, error: { message: "stop after the claim" } };
     }),
@@ -95,7 +99,7 @@ async function charge(route: string) {
   const { POST } = await ROUTES[route]();
   const res = await POST(new NextRequest("https://t.kuunyi.com/api/public/payments/x", {
     method: "POST",
-    body: JSON.stringify({ enrollmentRef: "R", method: "paynow_online" }),
+    body: JSON.stringify({ enrollmentRef: "R", method: "paynow_online", expected_total: expectedTotal }),
   }));
   return { status: res.status, amount: charged[0] };
 }
@@ -130,6 +134,8 @@ async function statusPayment() {
 
 beforeEach(() => {
   charged.length = 0;
+  lockResult = lockAnswer("not_covered");
+  expectedTotal = undefined;
   historyServed = false;
   process.env.STRIPE_SALES_OPEN = "true";
   delete process.env.STRIPE_SMOKE_REFS;
@@ -208,5 +214,69 @@ describe("the receipt after a top-up settles", () => {
     const { GET } = await import("@/app/api/public/enrollment/[ref]/route");
     const res = await GET(new NextRequest("https://t.kuunyi.com/api/public/enrollment/R"), { params: { ref: "R" } });
     expect(await res.json()).toMatchObject({ total_amount: 103_000, platform_fee: 3_000 });
+  });
+});
+
+// The live ticket price and fee differ from the saved ones in every case below:
+// a route that worked the amount out again would charge something else.
+describe.each(Object.keys(ROUTES))("%s with a saved price", (route) => {
+  it("charges the saved, discounted total", async () => {
+    setOrder(99_000, 9_000, [], "pending_payment");
+    lockResult = lockAnswer("already_locked", 40_000, 4_000, 3_000);
+    expectedTotal = 39_000;
+    expect((await charge(route)).amount).toBe(39_000);
+  });
+
+  it("charges a part-paid order its saved balance", async () => {
+    setOrder(99_000, 9_000, [orderRow(39_000, 3_000, 9_000)]);
+    lockResult = lockAnswer("already_locked", 40_000, 4_000, 3_000);
+    expectedTotal = 30_000;
+    expect((await charge(route)).amount).toBe(30_000);
+  });
+
+  it("starts nothing when the buyer saw another total", async () => {
+    setOrder(40_000, 0, [], "pending_payment");
+    lockResult = lockAnswer("quote_changed", 40_000, 0, 0);
+    expect(await charge(route)).toEqual({ status: 409, amount: undefined });
+  });
+
+  it("starts nothing when the price could not be saved", async () => {
+    setOrder(40_000, 0, [], "pending_payment");
+    lockResult = { data: null, error: { message: "down" } } as never;
+    expect(await charge(route)).toEqual({ status: 503, amount: undefined });
+  });
+});
+
+// The live price and fee (50,000 and 9,000) differ from the saved ones, so a
+// screen that worked the total out again would show another figure.
+describe("what a discounted order shows", () => {
+  const saved = {
+    price_locked_at: "2026-01-01T00:00:00Z", locked_ticket_subtotal: 40_000, locked_discount: 4_000, locked_platform_fee: 3_000,
+    promo_redemptions: [{ code: "SKY10", discount_amount: 4_000 }],
+  };
+  const get = async (path: "status" | "enrollment") => {
+    const req = new NextRequest("https://t.kuunyi.com/api/public/x?ref=R");
+    if (path === "status") return (await (await import("@/app/api/public/status/route")).GET(req)).json();
+    return (await (await import("@/app/api/public/enrollment/[ref]/route")).GET(req, { params: { ref: "R" } })).json();
+  };
+
+  it.each(["status", "enrollment"] as const)("%s answers from the saved price", async (path) => {
+    setOrder(50_000, 9_000, [{ ...topUpRow(39_000), platform_fee: 3_000, status: "awaiting_payment" }], "pending_payment");
+    Object.assign(enrollment, saved);
+    expect(await get(path)).toMatchObject({
+      discount_amount: 4_000, promo_code: "SKY10", price_locked: true, platform_fee: 3_000, total_amount: 39_000,
+      ...(path === "status" ? { fee_amount: 40_000, unit_fee_amount: 40_000 } : { ticket_subtotal: 40_000 }),
+    });
+  });
+
+  it.each(["status", "enrollment"] as const)("%s takes a held code off before payment starts", async (path) => {
+    setOrder(50_000, 9_000, [], "pending_payment");
+    Object.assign(enrollment, { promo_redemptions: { code: "SKY10", discount_amount: 5_000 } });
+    expect(await get(path)).toMatchObject({ discount_amount: 5_000, price_locked: false, platform_fee: 9_000, total_amount: 54_000 });
+  });
+
+  it.each(["status", "enrollment"] as const)("%s is unchanged for an order with no code", async (path) => {
+    setOrder(50_000, 9_000, [], "pending_payment");
+    expect(await get(path)).toMatchObject({ discount_amount: 0, promo_code: null, price_locked: false, platform_fee: 9_000, total_amount: 59_000 });
   });
 });
