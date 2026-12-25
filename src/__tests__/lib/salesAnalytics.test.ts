@@ -49,6 +49,11 @@ describe("deriveSalesMetrics", () => {
     expect(m.recovery.rate).toBeCloseTo(5 / 13);
   });
 
+  it("carries the promo discounts, and reads 0 from a database without the figure", () => {
+    expect(deriveSalesMetrics(raw({ kpis: { ...raw().kpis, discounts: 12_000 } })).kpis.discounts).toBe(12_000);
+    expect(m.kpis.discounts).toBe(0);
+  });
+
   it("averages the last-7 window over its eligible days and has no change without a prior window", () => {
     expect(m.kpis.last7.lastAvg).toBeCloseTo(23 / 5);
     expect(m.kpis.last7.prevAvg).toBeNull();
