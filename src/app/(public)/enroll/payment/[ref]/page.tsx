@@ -26,6 +26,7 @@ import { normaliseMmqrProvider, type MmqrProvider } from "@/lib/mmqrProvider";
 import { jsPDF } from "jspdf";
 import { changedAmounts } from "@/lib/payments/amountChanged";
 import DiscountRow from "@/components/payments/DiscountRow";
+import PromoCodeBox from "@/components/payments/PromoCodeBox";
 // ─── Types ────────────────────────────────────────────────────────────────────
 
 interface CartItem {
@@ -67,6 +68,8 @@ interface EnrollmentInfo {
   // Worked out by the server, from the saved price once payment has started.
   discount_amount: number;
   promo_code: string | null;
+  promo_available?: boolean;
+  price_locked?: boolean;
   platform_fee: number;
   total_amount: number;
   class_image_url?: string | null;
@@ -1361,6 +1364,7 @@ export default function PaymentInstructionsPage() {
 
       const dataUrl = await QRCode.toDataURL(data.qrCode as string, { width: 360, margin: 2 });
       setHitpayQrImage(dataUrl);
+      refreshOrder(); // payment has started, so the promo code is now fixed
       setHitpayPolling(true);
     } catch (err) {
       setHitpayError(err instanceof Error ? err.message : "Something went wrong.");
@@ -1485,14 +1489,15 @@ export default function PaymentInstructionsPage() {
     };
   }, [ticketFetch]);
 
-  const refreshOrder = useCallback(() => {
-    fetch(`/api/public/status?ref=${encodeURIComponent(params.ref)}`)
-      .then((res) => res.json())
-      .then((data: EnrollmentInfo) => {
-        setEnrollment(data);
-      })
-      .catch(() => {});
+  const reloadOrder = useCallback(async () => {
+    const res = await fetch(`/api/public/status?ref=${encodeURIComponent(params.ref)}`);
+    // An error body is not an order. Keep showing the one we have.
+    if (!res.ok) throw new Error("Order could not be read.");
+    setEnrollment((await res.json()) as EnrollmentInfo);
   }, [params.ref]);
+  const refreshOrder = useCallback(() => {
+    reloadOrder().catch(() => {});
+  }, [reloadOrder]);
 
   // ── Smart poll: 5s for 2min → 15s until 10min → stop ──────
   const pagePollRef = useRef<ReturnType<typeof setInterval> | null>(null);
@@ -1900,6 +1905,19 @@ export default function PaymentInstructionsPage() {
                 <span>{formatCurrencySimple(grandTotal, currency)}</span>
               </div>
             </div>
+            <PromoCodeBox
+              orderRef={enrollment.enrollment_ref}
+              available={enrollment.promo_available}
+              code={enrollment.promo_code}
+              locked={enrollment.price_locked || enrollment.status !== "pending_payment"}
+              disabled={timerExpired || stripeLoading || hitpayLoading}
+              onChanged={() => {
+                // These may have asked for the code again.
+                setStripeError(null);
+                setHitpayError(null);
+                return reloadOrder();
+              }}
+            />
           </div>
 
           {/* ── Pay via Stripe ─────────────────────────────────────── */}
@@ -2276,7 +2294,10 @@ export default function PaymentInstructionsPage() {
             setShowQRModal(false);
             refreshOrder();
           }}
-          onClose={() => setShowQRModal(false)}
+          onClose={() => {
+            setShowQRModal(false);
+            refreshOrder(); // payment has started, so the promo code is now fixed
+          }}
         />
       )}
 
