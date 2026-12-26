@@ -222,6 +222,49 @@ describe("PATCH /api/admin/payments/[id]/verify", () => {
     expect(res.status).toBe(409);
   });
 
+  // ── Speed ───────────────────────────────────────────────────────────────────
+
+  it("asks for the tenant without waiting for the enrollment", async () => {
+    const tables = mockAdminFrom.getMockImplementation()!;
+    let answerEnrollment: (value: unknown) => void = () => {};
+    let held = false;
+    mockAdminFrom.mockImplementation((table: string) => {
+      const chain = tables(table);
+      if (table === "enrollments" && !held) {
+        held = true;
+        chain.single = () => new Promise((resolve) => (answerEnrollment = resolve));
+      }
+      return chain;
+    });
+
+    const response = PATCH(makeRequest("payment-1", { action: "approve" }), { params: { id: "payment-1" } });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const asked = mockAdminFrom.mock.calls.map(([table]) => table);
+    answerEnrollment({ data: BASE_ENROLLMENT, error: null });
+
+    expect((await response).status).toBe(200);
+    expect(asked).toEqual(["payments", "enrollments", "tenants"]);
+  });
+
+  it("returns 404 and changes nothing when the enrollment is missing", async () => {
+    const tables = mockAdminFrom.getMockImplementation()!;
+    const updates: string[] = [];
+    mockAdminFrom.mockImplementation((table: string) => {
+      const chain = tables(table);
+      if (table === "enrollments") chain.single = async () => ({ data: null, error: null });
+      chain.update = () => {
+        updates.push(table);
+        throw new Error("must not write");
+      };
+      return chain;
+    });
+
+    const res = await PATCH(makeRequest("payment-1", { action: "approve" }), { params: { id: "payment-1" } });
+
+    expect(res.status).toBe(404);
+    expect(updates).toEqual([]);
+  });
+
   // ── Approve ─────────────────────────────────────────────────────────────────
 
   it("approve: returns 200 with updated payment and enrollment", async () => {
