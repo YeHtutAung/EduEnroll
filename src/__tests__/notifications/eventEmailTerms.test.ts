@@ -89,11 +89,11 @@ describe("loadEventEmailTerms", () => {
 });
 
 describe("confirmation email senders", () => {
+  // dispatchPaymentApproved.ts is checked on its real call, in its own test.
   // Six places build this email. One that forgot the terms would silently send
   // buyers a different email depending on how they paid.
   it.each([
     "src/server/payments/notifyEnrollmentConfirmed.ts",
-    "src/server/notifications/dispatchPaymentApproved.ts",
     "src/app/api/webhooks/mmpay/route.ts",
     "src/app/api/webhooks/abank/route.ts",
     "src/app/api/public/payments/abank/status/route.ts",
