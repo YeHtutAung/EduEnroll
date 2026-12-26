@@ -46,25 +46,27 @@ export async function dispatchPaymentApproved(input: ApprovalNotificationInput):
   const tasks: Promise<unknown>[] = [];
 
   if (input.email) {
-    // Asked first: an order with account-bound tickets gets "Open My Tickets"
-    // in the body instead of their QR in the PDF (design 8.1).
-    const parts = await buildTicketEmailParts(input.enrollmentId).catch((err) => {
-      console.error("[dispatchPaymentApproved] e-ticket attachment failed:", err);
-      return NO_TICKET_EMAIL_PARTS;
-    });
+    // Asked together: none needs another's answer, and the admin waits for all
+    // of them. None rejects, so one failure cannot stop the email.
+    const [{ parts, myTicketsUrl }, eventTerms, runners, eventImages] = await Promise.all([
+      loadTicketParts(input),
+      loadEventEmailTerms(input.enrollmentId),
+      loadEmailRunners(input.enrollmentId),
+      loadEventEmailImages(input.enrollmentId),
+    ]);
     const emailData = enrollmentApprovedEmail({
       studentName: input.studentName,
       enrollmentRef: input.enrollmentRef,
       classLevel: input.classLevel,
       statusUrl: input.statusUrl,
       feeFormatted: input.feeFormatted,
-      eventTerms: await loadEventEmailTerms(input.enrollmentId),
-      runners: await loadEmailRunners(input.enrollmentId),
-      eventImages: await loadEventEmailImages(input.enrollmentId),
+      eventTerms,
+      runners,
+      eventImages,
       orgType: input.orgType,
       tenantName: input.tenantName,
       logoUrl: input.logoUrl,
-      ...(parts.accountTickets ? { myTicketsUrl: await myTicketsUrlFor(input.tenantId, input.statusUrl) } : {}),
+      ...(myTicketsUrl ? { myTicketsUrl } : {}),
     });
     tasks.push(
       sendEmail({
@@ -138,6 +140,22 @@ export async function dispatchPaymentApproved(input: ApprovalNotificationInput):
   }
 
   await Promise.allSettled(tasks);
+}
+
+/**
+ * What the email carries for the order's tickets. An order with account-bound
+ * tickets gets "Open My Tickets" in the body instead of their QR in the PDF
+ * (design 8.1).
+ */
+async function loadTicketParts(input: ApprovalNotificationInput) {
+  const parts = await buildTicketEmailParts(input.enrollmentId).catch((err) => {
+    console.error("[dispatchPaymentApproved] e-ticket attachment failed:", err);
+    return NO_TICKET_EMAIL_PARTS;
+  });
+  const myTicketsUrl = parts.accountTickets
+    ? await myTicketsUrlFor(input.tenantId, input.statusUrl)
+    : undefined;
+  return { parts, myTicketsUrl };
 }
 
 /**
