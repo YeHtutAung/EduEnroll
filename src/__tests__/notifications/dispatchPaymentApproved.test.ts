@@ -341,6 +341,31 @@ describe("dispatchPaymentApproved", () => {
     expect(mockSendChannelInviteIfEligible).toHaveBeenCalledOnce();
   });
 
+  // ── Speed ────────────────────────────────────────────────────────────────────
+
+  it("starts every email lookup before any of them has answered", async () => {
+    const answers: (() => void)[] = [];
+    const waiting = (value: unknown) => () =>
+      new Promise((resolve) => answers.push(() => resolve(value)));
+    mockBuildEticketEmailAttachment.mockImplementationOnce(waiting(null));
+    mockLoadEventEmailTerms.mockImplementationOnce(waiting("Terms"));
+    mockLoadEmailRunners.mockImplementationOnce(waiting(RUNNERS));
+    mockLoadEventEmailImages.mockImplementationOnce(waiting(IMAGES));
+
+    const dispatch = dispatchPaymentApproved(BASE_INPUT);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const started = answers.length;
+    // Answer until done, so a one-by-one version fails on the count, not a timeout.
+    for (let i = 0; i < 4; i++) {
+      answers.splice(0).forEach((answer) => answer());
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    }
+    await dispatch;
+
+    expect(started).toBe(4);
+    expect(mockSendEmail).toHaveBeenCalledOnce();
+  });
+
   it("returns undefined (void) on successful dispatch", async () => {
     const result = await dispatchPaymentApproved(BASE_INPUT);
     expect(result).toBeUndefined();
