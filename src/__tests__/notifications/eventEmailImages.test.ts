@@ -156,9 +156,9 @@ describe("loadEventEmailImages", () => {
 });
 
 describe("confirmation email senders", () => {
+  // dispatchPaymentApproved.ts is checked on its real call, in its own test.
   it.each([
     "src/server/payments/notifyEnrollmentConfirmed.ts",
-    "src/server/notifications/dispatchPaymentApproved.ts",
     "src/app/api/webhooks/mmpay/route.ts",
     "src/app/api/webhooks/abank/route.ts",
     "src/app/api/public/payments/abank/status/route.ts",
