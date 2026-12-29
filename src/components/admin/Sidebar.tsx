@@ -194,7 +194,7 @@ export default function Sidebar({ displayName, displayEmail, displayRole, school
               <Link
                 key={link.href}
                 href={link.href}
-                // Loading all ten pages in advance costs a sign-in check each,
+                // Loading every page in advance costs a sign-in check each,
                 // whenever the admin portal is opened.
                 prefetch={false}
                 onClick={closeSidebar}

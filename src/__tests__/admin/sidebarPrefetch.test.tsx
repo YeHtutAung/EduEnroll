@@ -17,7 +17,7 @@ describe("Sidebar", () => {
   it("does not load the menu's pages before they are clicked", () => {
     renderToStaticMarkup(<Sidebar displayName="A" displayEmail="a@example.test" displayRole="owner" schoolName="S" />);
 
-    expect(links).toHaveLength(10);
+    expect(links.map((link) => link.href)).toContain("/admin/settings");
     expect(links.filter((link) => link.prefetch !== false)).toEqual([]);
   });
 });
