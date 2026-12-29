@@ -77,28 +77,30 @@ export async function PATCH(
     );
   }
 
-  // ── Load enrollment ──────────────────────────────────────────────────────────
-  const { data: enrollment, error: enrollErr } = await supabase
-    .from("enrollments")
-    .select("*")
-    .eq("id", payment.enrollment_id)
-    .eq("tenant_id", tenantId)
-    .single() as EnrollmentResult;
+  const admin = createAdminClient(); // bypasses RLS for class seat update
+
+  // ── Load enrollment, and tenant info for email branding ─────────────────────
+  const [enrollmentResult, tenantResult] = await Promise.all([
+    supabase
+      .from("enrollments")
+      .select("*")
+      .eq("id", payment.enrollment_id)
+      .eq("tenant_id", tenantId)
+      .single(),
+    admin
+      .from("tenants")
+      .select("name, org_type, logo_url, currency, sms_on_payment, subdomain")
+      .eq("id", tenantId)
+      .single(),
+  ]);
+  const { data: enrollment, error: enrollErr } = enrollmentResult as EnrollmentResult;
+  const { data: tenantInfo } = tenantResult as { data: { name: string; org_type: string; logo_url: string | null; currency: string; sms_on_payment: boolean; subdomain: string | null } | null; error: unknown };
 
   if (enrollErr || !enrollment) return notFound("Enrollment");
 
   // Resolve email: column first, then form_data
   const fd = enrollment.form_data as Record<string, string> | null;
   const enrollEmail = enrollment.email || resolveEmailFromFormData(fd);
-
-  const admin = createAdminClient(); // bypasses RLS for class seat update
-
-  // ── Fetch tenant info for email branding ───────────────────────────────────
-  const { data: tenantInfo } = await admin
-    .from("tenants")
-    .select("name, org_type, logo_url, currency, sms_on_payment, subdomain")
-    .eq("id", tenantId)
-    .single() as { data: { name: string; org_type: string; logo_url: string | null; currency: string; sms_on_payment: boolean; subdomain: string | null } | null; error: unknown };
 
   const orgType = tenantInfo?.org_type;
   const tenantName = tenantInfo?.name;

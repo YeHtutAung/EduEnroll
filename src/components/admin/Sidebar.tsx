@@ -194,6 +194,9 @@ export default function Sidebar({ displayName, displayEmail, displayRole, school
               <Link
                 key={link.href}
                 href={link.href}
+                // Loading every page in advance costs a sign-in check each,
+                // whenever the admin portal is opened.
+                prefetch={false}
                 onClick={closeSidebar}
                 className="flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm transition-colors"
                 style={linkStyle(active)}
